@@ -1,0 +1,6 @@
+apify>=3.4,<4
+requests>=2.32.4,<3
+pycountry>=24.6.1,<27
+pytest>=8.4,<10
+jsonschema>=4.23,<5
+PyYAML>=6,<7

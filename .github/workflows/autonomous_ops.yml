@@ -1,0 +1,120 @@
+name: Autonomous Apify ops
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: apify-beta-canary
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  canary:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      repair: ${{ steps.propose.outputs.repair }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q
+      - name: Run beta canary
+        id: canary
+        run: python -m ops.canary_monitor
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          APIFY_ACTOR_ID: ${{ secrets.APIFY_ACTOR_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: Diagnose failed beta run
+        id: propose
+        if: failure() && steps.canary.outcome == 'failure'
+        run: |
+          python -m ops.ai_fixer propose --state .canary-state.json --output repair.json
+          if test -s repair.json; then
+            echo "repair=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: Save proposed source changes
+        if: failure() && steps.propose.outputs.repair == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: canary-repair-${{ github.run_attempt }}
+          path: repair.json
+          retention-days: 1
+          if-no-files-found: error
+
+  verify:
+    needs: canary
+    if: ${{ !cancelled() && needs.canary.outputs.repair == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - uses: actions/download-artifact@v4
+        with:
+          name: canary-repair-${{ github.run_attempt }}
+      - run: python -m pip install -r requirements.txt
+      - run: python -m ops.ai_fixer apply repair.json
+      - run: python -m pytest -q
+
+  report-failed-verification:
+    needs: verify
+    if: ${{ !cancelled() && needs.verify.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements.txt
+      - run: python -c "from ops.canary_monitor import notify; notify('Canary repair failed verification and was not pushed.')"
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - uses: actions/download-artifact@v4
+        with:
+          name: canary-repair-${{ github.run_attempt }}
+      - run: python -m pip install -r requirements.txt
+      - run: python -m ops.ai_fixer publish repair.json --branch "autofix/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

@@ -1,0 +1,377 @@
+import asyncio
+import json
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, call
+
+import pytest
+import requests
+import yaml
+from jsonschema import Draft7Validator, FormatChecker
+
+from ops import ai_fixer, canary_monitor
+from src import main
+from src.fetchers import eu_ted, http, uk_fts
+from src.normalizer import normalize_fts, normalize_ted
+from src.taxonomy import categorize
+
+ROOT = Path(__file__).resolve().parents[1]
+NOW = datetime(2026, 12, 8, 12, tzinfo=timezone.utc)
+TODAY = NOW.date()
+
+
+@pytest.fixture
+def ted():
+    return {
+        "publication-number": "123456-2026", "publication-date": "2026-12-08+01:00",
+        "notice-type": "cn-standard", "notice-title": {"deu": "Solaranlage", "eng": "Solar PV"},
+        "buyer-name": {"deu": ["City of Essen"]}, "buyer-country": ["DEU"],
+        "classification-cpv": ["09332000", "09332000-5"],
+        "deadline-receipt-tender-date-lot": ["2026-12-08+01:00", "2026-12-09+01:00"],
+        "deadline-receipt-tender-time-lot": ["11:00:00+01:00", "23:45:00+01:00"],
+        "estimated-value-proc": "125000.50", "estimated-value-cur-proc": "EUR",
+    }
+
+
+@pytest.fixture
+def fts():
+    return {
+        "id": "113456-2026", "ocid": "ocds-h6vhtk-sample", "date": "2026-12-07T16:15:00Z",
+        "tag": ["award", "contract"], "buyer": {"id": "A"},
+        "parties": [{"id": "A", "name": "Council", "roles": ["buyer"]},
+                    {"id": "S", "name": "Grid Works Ltd", "roles": ["supplier"]}],
+        "tender": {"title": "Switchgear", "status": "complete", "lots": [{
+            "id": "1", "items": [{"classification": {"scheme": "CPV", "id": "31214000-9"}}],
+        }]},
+        "awards": [{"status": "pending", "suppliers": [{"id": "S"}, {"name": "GRID WORKS LTD"}],
+                    "value": {"amountGross": 12340, "currency": "GBP"}},
+                   {"status": "unsuccessful", "suppliers": [{"name": "Unsuccessful supplier"}]}],
+    }
+
+
+@pytest.mark.parametrize(("text", "codes", "category", "extra", "expected"), [
+    ("Solar-PV installation", [], "all", (), "solar_bess"),
+    ("Battery Energy Storage System", ["45310000"], "all", (), "solar_bess"),
+    ("RESOLARED roof", [], "all", (), None),
+    ("Network M & E services", [], "electrical_equipment", (), "electrical_equipment"),
+    ("No sector terms", ["31310000"], "electrical_equipment", (), "electrical_equipment"),
+    ("No sector terms", ["31110000"], "solar_bess", (), None),
+    ("micro-grid survey", [], "all", ("Micro Grid",), "custom"),
+    ("custom project", [], "solar_bess", ("custom project",), "custom"),
+])
+def test_taxonomy(text, codes, category, extra, expected):
+    assert categorize([text], codes, category, extra) == expected
+
+
+def test_ted_fields_and_deadline(ted):
+    notice = normalize_ted(ted)
+    assert notice.item == {
+        "notice_id": "TED-123456-2026", "source": "TED", "notice_type": "TENDER",
+        "title": "Solar PV", "buyer_name": "City of Essen", "country": "DE",
+        "published_date": "2026-12-08", "deadline_date": "2026-12-09",
+        "estimated_value": 125000.50, "currency": "EUR", "cpv_codes": ["09332000"],
+        "winning_suppliers": [], "official_url": "https://ted.europa.eu/en/notice/-/detail/123456-2026",
+    }
+    assert notice.deadline.astimezone(timezone.utc).hour == 22
+    ted.update({"notice-type": "can-standard", "estimated-value-proc": None,
+                "result-value-notice": "0", "result-value-cur-notice": "EUR",
+                "winner-name": {"deu": ["Supplier"], "eng": ["Supplier", "Other supplier"]}})
+    award = normalize_ted(ted).item
+    assert award["notice_type"] == "AWARD" and award["deadline_date"] is None
+    assert award["estimated_value"] == 0 and award["currency"] == "EUR"
+    assert award["winning_suppliers"] == ["Supplier", "Other supplier"]
+
+
+def test_fts_ocds_lots_and_winners(fts):
+    item = normalize_fts(fts).item
+    assert item == {
+        "notice_id": "FTS-113456-2026", "source": "FTS", "notice_type": "AWARD",
+        "title": "Switchgear", "country": "GB", "buyer_name": "Council",
+        "published_date": "2026-12-07", "deadline_date": None, "estimated_value": 12340,
+        "currency": "GBP", "cpv_codes": ["31214000"], "winning_suppliers": ["Grid Works Ltd"],
+        "official_url": "https://www.find-tender.service.gov.uk/Notice/113456-2026",
+    }
+    fts["tag"] = ["planning", "tender"]
+    fts["tender"].update({"status": "active", "tenderPeriod": {"endDate": "2026-12-08T22:30:00Z"}})
+    notice = normalize_fts(fts)
+    assert notice.item["notice_type"] == "TENDER" and notice.item["winning_suppliers"] == []
+    assert notice.deadline.hour == 22
+    fts["tag"] = ["tenderCancellation"]
+    assert normalize_fts(fts) is None
+
+
+def test_schema_defaults_and_outputs(ted, fts):
+    actor = json.loads((ROOT / ".actor/actor.json").read_text())
+    input_schema = json.loads((ROOT / ".actor" / actor["input"]).read_text())
+    values = {key: field["default"] for key, field in input_schema["properties"].items()}
+    assert main.Settings.from_input(values) == main.Settings()
+    dataset = json.loads((ROOT / ".actor" / actor["storages"]["dataset"]).read_text())
+    Draft7Validator.check_schema(dataset["fields"])
+    validator = Draft7Validator(dataset["fields"], format_checker=FormatChecker())
+    validator.validate({**normalize_ted(ted).item, "category_tag": "solar_bess"})
+    validator.validate({**normalize_fts(fts).item, "category_tag": "electrical_equipment"})
+    overview = dataset["views"]["overview"]
+    assert overview["transformation"]["fields"] == [
+        "notice_type", "category_tag", "country", "title", "buyer_name", "deadline_date",
+        "estimated_value", "currency", "winning_suppliers", "official_url",
+    ]
+    assert overview["display"]["properties"]["official_url"]["format"] == "link"
+
+
+@pytest.mark.parametrize("invalid", [{"published_days_back": 61}, {"max_results": True},
+                                      {"deduplicate": "false"}, {"countries": ["EU"]},
+                                      {"keywords": "solar"}, {"notice_types": "other"}, []])
+def test_invalid_input(invalid):
+    with pytest.raises(ValueError):
+        main.Settings.from_input(invalid)
+
+
+def test_ted_request_uses_iteration_token(monkeypatch):
+    request = Mock(side_effect=[{"notices": [{"x": 1}], "iterationNextToken": "opaque"},
+                                {"notices": [{"x": 2}]}])
+    monkeypatch.setattr(eu_ted, "get_json", request)
+    rows = list(eu_ted.fetch_notices(TODAY, TODAY, "solar_bess", ('PV" OR bogus',), "award"))
+    assert rows == [{"x": 1}, {"x": 2}]
+    first = request.call_args_list[0].kwargs["json"]
+    assert first["paginationMode"] == "ITERATION"
+    assert "classification-cpv = 0933*" in first["query"]
+    assert 'description-lot = "pv or bogus"' in first["query"]
+    assert "can-standard" in first["query"] and "cn-standard" not in first["query"]
+    assert "iterationNextToken" not in first
+    assert request.call_args.kwargs["json"]["iterationNextToken"] == "opaque"
+
+
+def test_fts_request_preserves_opaque_cursor_and_endpoint(monkeypatch):
+    request = Mock(side_effect=[
+        {"releases": [{"id": 1}], "links": {"next": "https://elsewhere.invalid/?cursor=a%2Bb%3D"}},
+        {"releases": [{"id": 2}]},
+    ])
+    monkeypatch.setattr(uk_fts, "get_json", request)
+    assert list(uk_fts.fetch_notices(NOW - timedelta(days=1), NOW, "award")) == [
+        {"id": 1}, {"id": 2},
+    ]
+    assert request.call_args_list[0].kwargs["params"]["updatedFrom"] == "2026-12-07T12:00:00"
+    assert request.call_args_list[0].kwargs["params"]["limit"] == 25
+    assert request.call_args.kwargs["params"]["stages"] == "award"
+    assert request.call_args.args[2] == uk_fts.URL
+    assert request.call_args.kwargs["params"]["cursor"] == "a+b="
+
+
+def test_fts_combined_stage_request_uses_complete_feed(monkeypatch):
+    releases = [{"tag": ["planning", "tender"]}, {"tag": ["award", "contract"]}]
+    request = Mock(return_value={"releases": releases})
+    monkeypatch.setattr(uk_fts, "get_json", request)
+    assert list(uk_fts.fetch_notices(NOW, NOW, "tender,award")) == releases
+    assert "stages" not in request.call_args.kwargs["params"]
+
+
+def test_retry_after_and_timeout(monkeypatch):
+    transient = Mock(status_code=429, headers={"Retry-After": "12"})
+    success = Mock(status_code=200)
+    success.json.return_value = {"ok": True}
+    sleep = Mock()
+    monkeypatch.setattr(http.time, "sleep", sleep)
+    session = Mock()
+    session.request.side_effect = [
+        requests.Timeout(), MockContext(transient), MockContext(success),
+    ]
+    assert http.get_json(session, "GET", "https://example.com") == {"ok": True}
+    assert sleep.call_args_list == [call(1), call(12)]
+
+
+class MockContext:
+    def __init__(self, value):
+        self.value = value
+
+    def __enter__(self):
+        return self.value
+
+    def __exit__(self, *_):
+        return None
+
+
+def test_filters_date_country_stage_and_expiry(monkeypatch, ted, fts):
+    old = {**ted, "publication-date": "2026-11-01"}
+    expired = {**ted, "deadline-receipt-tender-date-lot": ["2026-12-08+01:00"],
+               "deadline-receipt-tender-time-lot": ["11:00:00+01:00"]}
+    irrelevant = {**ted, "notice-title": {"eng": "Hospital"}, "classification-cpv": []}
+    monkeypatch.setattr(eu_ted, "fetch_notices", lambda *_: (row for row in [old, expired, irrelevant, ted]))
+    monkeypatch.setattr(uk_fts, "fetch_notices", lambda *_: (row for row in [fts]))
+    settings = main.Settings.from_input({"countries": ["de", "GB"], "active_only": True})
+    assert {r["notice_id"] for r in main.matching_notices(settings, NOW)} == {
+        "TED-123456-2026", "FTS-113456-2026",
+    }
+    settings = main.Settings.from_input({"countries": ["de"], "notice_types": "tender"})
+    assert [r["notice_id"] for r in main.matching_notices(settings, NOW)] == ["TED-123456-2026"]
+
+
+def fake_actor(history=None):
+    actor = Mock()
+    actor.is_at_home.return_value = False
+    store = Mock()
+    store.get_value = AsyncMock()
+    store.set_value = AsyncMock()
+
+    async def get_value(key):
+        assert key == main.HISTORY_KEY
+        return getattr(store, "record")
+
+    async def set_value(key, value):
+        assert key == main.HISTORY_KEY
+        store.record = value.copy()
+
+    store.record = history
+    store.get_value.side_effect = get_value
+    store.set_value.side_effect = set_value
+    actor.open_key_value_store = AsyncMock(return_value=store)
+    actor.push_data = AsyncMock()
+    actor.charge = AsyncMock()
+    actor.get_charging_manager.return_value.compute_push_data_limit.return_value = 1
+    return actor, store
+
+
+def test_dedup_max_results_and_charge_order(monkeypatch):
+    candidates = [{"notice_id": key} for key in ("recent", "old", "old", "new", "uncapped")]
+    monkeypatch.setattr(main, "matching_notices", lambda *_: (item for item in candidates))
+    actor, store = fake_actor({"recent": "2026-12-07", "old": "2026-09-09", "invalid": "garbage"})
+    written = asyncio.run(main.run(actor, main.Settings(max_results=2), NOW))
+    assert written == 2
+    ops = [entry for entry in actor.mock_calls if entry[0] in {"push_data", "charge"}]
+    assert ops == [
+        call.push_data(candidates[1]), call.charge(event_name="matched-notice"),
+        call.push_data(candidates[3]), call.charge(event_name="matched-notice"),
+    ]
+    assert store.record == {"recent": "2026-12-07", "old": "2026-12-08", "new": "2026-12-08"}
+    actor.push_data.reset_mock()
+    actor.charge.reset_mock()
+    assert asyncio.run(main.run(actor, main.Settings(max_results=1), NOW)) == 1
+    actor.push_data.assert_awaited_once_with(candidates[4])
+
+
+def test_no_charge_or_history_after_failed_push(monkeypatch):
+    monkeypatch.setattr(main, "matching_notices", lambda *_: (item for item in [{"notice_id": "1"}]))
+    actor, store = fake_actor()
+    actor.push_data.side_effect = OSError("write failed")
+    with pytest.raises(OSError, match="write failed"):
+        asyncio.run(main.run(actor, main.Settings(), NOW))
+    actor.charge.assert_not_awaited()
+    store.set_value.assert_not_awaited()
+
+
+def test_charge_failure_is_nonfatal_and_dedup_false_is_run_local(monkeypatch):
+    monkeypatch.setattr(main, "matching_notices",
+                        lambda *_: (item for item in [{"notice_id": "1"}, {"notice_id": "1"}]))
+    actor, _ = fake_actor({"1": "2026-12-08"})
+    actor.charge.side_effect = RuntimeError("charging disabled")
+    assert asyncio.run(main.run(actor, main.Settings(deduplicate=False), NOW)) == 1
+    actor.open_key_value_store.assert_not_awaited()
+    actor.push_data.assert_awaited_once()
+    actor.charge.assert_awaited_once_with(event_name="matched-notice")
+
+
+def test_empty_and_budget_exhausted(monkeypatch):
+    actor, _ = fake_actor()
+    monkeypatch.setattr(main, "matching_notices", lambda *_: (item for item in []))
+    assert asyncio.run(main.run(actor, main.Settings(), NOW)) == 0
+    monkeypatch.setattr(main, "matching_notices", lambda *_: (item for item in [{"notice_id": "1"}]))
+    actor.get_charging_manager.return_value.compute_push_data_limit.return_value = 0
+    assert asyncio.run(main.run(actor, main.Settings(), NOW)) == 0
+    actor.push_data.assert_not_awaited()
+    actor.charge.assert_not_awaited()
+
+
+def test_cloud_history_lock_is_released():
+    queue = Mock()
+    queue.list_and_lock_head = AsyncMock(return_value={"items": [{"id": "lock-id"}]})
+    queue.delete_request_lock = AsyncMock()
+
+    async def fail_while_locked():
+        async with main.history_lock(queue):
+            raise OSError("write failed")
+
+    with pytest.raises(OSError):
+        asyncio.run(fail_while_locked())
+    queue.delete_request_lock.assert_awaited_once_with("lock-id")
+
+
+def test_overlapping_cloud_runs_share_history(monkeypatch):
+    monkeypatch.setattr(main, "matching_notices",
+                        lambda *_: (item for item in [{"notice_id": "only"}]))
+    first, store = fake_actor()
+    second, _ = fake_actor()
+    second.open_key_value_store.return_value = store
+    for actor in (first, second):
+        actor.is_at_home.return_value = True
+        actor.configuration.user_id = "account"
+
+    async def overlapping():
+        lock = asyncio.Lock()
+
+        @main.asynccontextmanager
+        async def history_lock(_):
+            async with lock:
+                yield
+
+        monkeypatch.setattr(main, "history_lock", history_lock)
+        monkeypatch.setattr(main, "history_queue", AsyncMock(return_value=object()))
+        return await asyncio.gather(*(main.run(actor, main.Settings(), NOW) for actor in (first, second)))
+
+    assert sorted(asyncio.run(overlapping())) == [0, 1]
+    assert first.push_data.await_count + second.push_data.await_count == 1
+    assert first.charge.await_count + second.charge.await_count == 1
+    assert store.record == {"only": "2026-12-08"}
+
+
+def test_canary_skips_failed_builds_and_patches_beta_only(monkeypatch):
+    request = Mock(side_effect=[
+        {"data": {"items": [{"id": "a", "status": "FAILED"}], "total": 2}},
+        {"data": {"items": [{"id": "b", "status": "SUCCEEDED"}], "total": 2}},
+        {"data": {"taggedBuilds": {"latest": {"buildId": "z"}, "beta": {"buildId": "b"}}}},
+        {"data": {"id": "run"}},
+    ])
+    monkeypatch.setattr(canary_monitor, "api_json", request)
+    monkeypatch.setattr(canary_monitor, "wait_for_run", Mock(return_value={
+        "status": "SUCCEEDED", "buildId": "b", "defaultDatasetId": "data",
+    }))
+    monkeypatch.setattr(canary_monitor, "validate_dataset", Mock(return_value=5))
+    state = {}
+    canary_monitor.check(Mock(), "owner/actor", state)
+    assert request.call_args_list[1].kwargs["params"]["offset"] == 1
+    assert request.call_args_list[2].kwargs["json"] == {"taggedBuilds": {"beta": {"buildId": "b"}}}
+    assert request.call_args.kwargs["params"]["build"] == "beta"
+    assert request.call_args.kwargs["json"]["deduplicate"] is False
+    assert request.call_args.kwargs["json"]["max_results"] == 5
+    assert state["item_count"] == 5
+
+
+def test_canary_dataset_checks_duplicate_ids(monkeypatch, ted):
+    item = {**normalize_ted(ted).item, "category_tag": "solar_bess"}
+    request = Mock(side_effect=[[item], [item, item], []])
+    monkeypatch.setattr(canary_monitor, "api_json", request)
+    assert canary_monitor.validate_dataset(Mock(), "data") == 1
+    with pytest.raises(ValueError, match="duplicate"):
+        canary_monitor.validate_dataset(Mock(), "data")
+    with pytest.raises(ValueError, match="one to five"):
+        canary_monitor.validate_dataset(Mock(), "data")
+
+
+def test_repair_restricts_paths_and_redacts_secrets(monkeypatch):
+    monkeypatch.setenv("APIFY_TOKEN", "known-credential")
+    assert "known-credential" not in ai_fixer.redact("error known-credential")
+    for file in ("tests/test_actor.py", "../src/main.py", ".github/workflows/autonomous_ops.yml"):
+        with pytest.raises(ValueError, match="disallowed"):
+            ai_fixer.validated_changes({"edits": [{"path": file, "content": "x = 1"}]})
+    key = "src/taxonomy.py"
+    original = (ROOT / key).read_text(encoding="utf-8")
+    proposal = {"edits": [{"path": key, "content": original + "\n# Repair\n"}]}
+    assert set(ai_fixer.validated_changes(proposal)) == {key}
+
+
+def test_workflow_triggers_and_permissions():
+    workflow = yaml.load((ROOT / ".github/workflows/autonomous_ops.yml").read_text(), Loader=yaml.BaseLoader)
+    assert workflow["on"] == {"push": {"branches": ["main"]}, "workflow_dispatch": ""}
+    assert workflow["concurrency"]["cancel-in-progress"] == "false"
+    assert workflow["jobs"]["verify"]["needs"] == "canary"
+    assert "secrets." not in str(workflow["jobs"]["verify"])
+    assert workflow["jobs"]["publish"]["needs"] == "verify"
+    assert workflow["jobs"]["publish"]["permissions"]["contents"] == "write"

@@ -1,0 +1,208 @@
+import asyncio
+from collections import deque
+from collections.abc import Iterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
+from uuid import uuid4
+
+from apify import Actor
+
+from .fetchers import eu_ted, uk_fts
+from .normalizer import country_code, iso_day, normalize_fts, normalize_ted
+from .taxonomy import categorize
+
+UTC = timezone.utc
+EVENT = "matched-notice"
+HISTORY_STORE = "energy-electrical-tender-intelligence"
+HISTORY_KEY = "processed_notices.json"
+HISTORY_DAYS = 90
+LEASE_SECONDS = 120
+
+
+@dataclass(frozen=True)
+class Settings:
+    category: str = "all"
+    keywords: tuple[str, ...] = ()
+    countries: frozenset[str] = frozenset()
+    notice_types: str = "both"
+    published_days_back: int = 7
+    active_only: bool = False
+    deduplicate: bool = True
+    max_results: int = 50
+
+    @classmethod
+    def from_input(cls, raw: dict) -> "Settings":
+        if not isinstance(raw, dict):
+            raise ValueError("Actor input must be an object")
+        settings = cls()
+        values = {}
+        for name, allowed in (("category", ("all", "solar_bess", "electrical_equipment")),
+                              ("notice_types", ("both", "tender", "award"))):
+            value = raw.get(name, getattr(settings, name))
+            if value not in allowed:
+                raise ValueError(f"Invalid {name}")
+            values[name] = value
+        for name, maximum in (("published_days_back", 60), ("max_results", 1000)):
+            value = raw.get(name, getattr(settings, name))
+            if type(value) is not int or not 1 <= value <= maximum:
+                raise ValueError(f"{name} must be an integer from 1 to {maximum}")
+            values[name] = value
+        for name in ("active_only", "deduplicate"):
+            value = raw.get(name, getattr(settings, name))
+            if not isinstance(value, bool):
+                raise ValueError(f"{name} must be a boolean")
+            values[name] = value
+        for name in ("keywords", "countries"):
+            value = raw.get(name, [])
+            if not isinstance(value, list) or not all(isinstance(entry, str) for entry in value):
+                raise ValueError(f"{name} must be an array of strings")
+            values[name] = tuple(dict.fromkeys(entry.strip() for entry in value if entry.strip()))
+        countries = []
+        for entry in values["countries"]:
+            code = country_code(entry)
+            if len(entry) != 2 or not code:
+                raise ValueError(f"Unknown alpha-2 country code: {entry}")
+            countries.append(code)
+        values["countries"] = frozenset(countries)
+        return cls(**values)
+
+
+def matching_notices(settings: Settings, now: datetime) -> Iterator[dict]:
+    today = now.astimezone(UTC).date()
+    start = today - timedelta(days=settings.published_days_back - 1)
+    sources = [(eu_ted.fetch_notices(start, today, settings.category, settings.keywords,
+                                    settings.notice_types), normalize_ted)]
+    if not settings.countries or "GB" in settings.countries:
+        # OCDS stages=tender,award returns zero results in v1.0. Filtering
+        # returned tags also preserves notices that carry multiple stage tags.
+        sources.append((uk_fts.fetch_notices(datetime.combine(start, time.min, UTC), now),
+                        normalize_fts))
+    pending = deque(sources)
+    try:
+        while pending:
+            records, normalize = pending.popleft()
+            row = next(records, None)
+            if row is None:
+                continue
+            pending.append((records, normalize))
+            notice = normalize(row)
+            if not notice:
+                continue
+            item = notice.item
+            if not start <= date.fromisoformat(item["published_date"]) <= today:
+                continue
+            if settings.countries and item["country"] not in settings.countries:
+                continue
+            stage = item["notice_type"].lower()
+            if settings.notice_types not in {"both", stage}:
+                continue
+            if stage == "tender" and (settings.active_only or settings.notice_types == "tender"):
+                if notice.closed or (notice.deadline and notice.deadline < now):
+                    continue
+            tag = categorize(notice.texts, item["cpv_codes"], settings.category, settings.keywords)
+            if tag:
+                yield {**item, "category_tag": tag}
+    finally:
+        for records, _ in sources:
+            records.close()
+
+
+def prune_history(raw: object, today: date) -> dict[str, str]:
+    cutoff = today - timedelta(days=HISTORY_DAYS - 1)
+    return {
+        key: value for key, value in raw.items()
+        if isinstance(key, str) and isinstance(value, str)
+        and (day := iso_day(value)) is not None and day >= cutoff
+    } if isinstance(raw, dict) else {}
+
+
+async def history_queue(actor, history_name: str):
+    client = actor.apify_client
+    metadata = await client.request_queues().get_or_create(name=f"{history_name}-lock")
+    queue = client.request_queue(metadata["id"], client_key=uuid4().hex)
+    await queue.add_request({"url": "https://api.apify.com/", "uniqueKey": "notice-history-lock"})
+    return queue
+
+
+@asynccontextmanager
+async def history_lock(queue):
+    if queue is None:
+        yield
+        return
+    async with asyncio.timeout(LEASE_SECONDS + 30):
+        while True:
+            result = await queue.list_and_lock_head(lock_secs=LEASE_SECONDS, limit=1)
+            if result["items"]:
+                request_id = result["items"][0]["id"]
+                break
+            await asyncio.sleep(1)
+    try:
+        async with asyncio.timeout(LEASE_SECONDS - 10):
+            yield
+    finally:
+        await queue.delete_request_lock(request_id)
+
+
+async def run(actor, settings: Settings, now: datetime) -> int:
+    today = now.astimezone(UTC).date()
+    # A Store Actor may run for different customer accounts. Keep histories
+    # scoped to the run user even if credentials can see shared storages.
+    cloud_history = settings.deduplicate and actor.is_at_home()
+    user_id = actor.configuration.user_id if cloud_history else None
+    history_name = f"{HISTORY_STORE}-{user_id}" if user_id else HISTORY_STORE
+    store = await actor.open_key_value_store(name=history_name) if settings.deduplicate else None
+    queue = await history_queue(actor, history_name) if cloud_history else None
+    seen = set()
+    if store is not None:
+        async with history_lock(queue):
+            raw = await store.get_value(HISTORY_KEY)
+            history = prune_history(raw, today)
+            seen.update(history)
+            if raw is not None and history != raw:
+                await store.set_value(HISTORY_KEY, history)
+    written = 0
+    matches = matching_notices(settings, now)
+    try:
+        while written < settings.max_results:
+            # Network pagination uses requests. Keep it off the SDK event loop.
+            item = await asyncio.to_thread(next, matches, None)
+            if item is None:
+                break
+            notice_id = item["notice_id"]
+            if notice_id in seen:
+                continue
+            if actor.get_charging_manager().compute_push_data_limit(
+                1, EVENT, is_default_dataset=True,
+            ) < 1:
+                actor.log.info("Remaining charge limit reached")
+                break
+            async with history_lock(queue):
+                if store is not None:
+                    history = prune_history(await store.get_value(HISTORY_KEY), today)
+                    if notice_id in history:
+                        seen.add(notice_id)
+                        continue
+                await actor.push_data(item)
+                seen.add(notice_id)
+                written += 1
+                if store is not None:
+                    history[notice_id] = today.isoformat()
+                    await store.set_value(HISTORY_KEY, history)
+                try:
+                    await actor.charge(event_name=EVENT)
+                except Exception:
+                    actor.log.warning("Could not charge %s", notice_id, exc_info=True)
+    finally:
+        # A cancelled caller can leave a synchronous search in its worker thread.
+        if not matches.gi_running:
+            matches.close()
+    return written
+
+
+async def main() -> None:
+    async with Actor:
+        actor_input = await Actor.get_input()
+        settings = Settings.from_input({} if actor_input is None else actor_input)
+        written = await run(Actor, settings, datetime.now(UTC))
+        Actor.log.info("Wrote %s matched notices", written)

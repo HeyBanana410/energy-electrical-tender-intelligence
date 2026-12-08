@@ -1,0 +1,195 @@
+{
+  "actorSpecification": 1,
+  "fields": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "type": "object",
+    "properties": {
+      "notice_id": {
+        "title": "Notice ID",
+        "description": "Source-prefixed stable notice identifier.",
+        "type": "string",
+        "minLength": 1
+      },
+      "source": {
+        "title": "Source",
+        "description": "Official portal that published the notice.",
+        "type": "string",
+        "enum": [
+          "TED",
+          "FTS"
+        ]
+      },
+      "notice_type": {
+        "title": "Notice type",
+        "description": "Procurement competition or published award result.",
+        "type": "string",
+        "enum": [
+          "TENDER",
+          "AWARD"
+        ]
+      },
+      "category_tag": {
+        "title": "Category",
+        "description": "Matched vertical classification or custom keyword match.",
+        "type": "string",
+        "enum": [
+          "solar_bess",
+          "electrical_equipment",
+          "custom"
+        ]
+      },
+      "title": {
+        "title": "Title",
+        "description": "Published title. English is preferred when available.",
+        "type": "string",
+        "minLength": 1
+      },
+      "buyer_name": {
+        "title": "Buyer",
+        "description": "Published buyer name.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "country": {
+        "title": "Country",
+        "description": "ISO 3166-1 alpha-2 buyer country. Find a Tender uses GB.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[A-Z]{2}$"
+      },
+      "published_date": {
+        "title": "Published",
+        "description": "Source publication date.",
+        "type": "string",
+        "format": "date"
+      },
+      "deadline_date": {
+        "title": "Deadline",
+        "description": "Latest published submission date across lots, if available.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date"
+      },
+      "estimated_value": {
+        "title": "Value",
+        "description": "Published procurement estimate or, when absent on an award, a reported awarded value.",
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "currency": {
+        "title": "Currency",
+        "description": "ISO 4217 code attached to the reported amount.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "pattern": "^[A-Z]{3}$"
+      },
+      "cpv_codes": {
+        "title": "CPV codes",
+        "description": "Unique eight-digit Common Procurement Vocabulary codes.",
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[0-9]{8}$"
+        },
+        "uniqueItems": true
+      },
+      "winning_suppliers": {
+        "title": "Winning suppliers",
+        "description": "Unique supplier names reported on the award.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "uniqueItems": true
+      },
+      "official_url": {
+        "title": "Official URL",
+        "description": "Official notice page for verification.",
+        "type": "string",
+        "format": "uri"
+      }
+    },
+    "required": [
+      "notice_id",
+      "source",
+      "notice_type",
+      "category_tag",
+      "title",
+      "buyer_name",
+      "country",
+      "published_date",
+      "deadline_date",
+      "estimated_value",
+      "currency",
+      "cpv_codes",
+      "winning_suppliers",
+      "official_url"
+    ],
+    "additionalProperties": false
+  },
+  "views": {
+    "overview": {
+      "title": "Overview",
+      "transformation": {
+        "fields": [
+          "notice_type",
+          "category_tag",
+          "country",
+          "title",
+          "buyer_name",
+          "deadline_date",
+          "estimated_value",
+          "currency",
+          "winning_suppliers",
+          "official_url"
+        ]
+      },
+      "display": {
+        "component": "table",
+        "properties": {
+          "notice_type": {
+            "label": "Notice type"
+          },
+          "category_tag": {
+            "label": "Category"
+          },
+          "country": {
+            "label": "Country"
+          },
+          "title": {
+            "label": "Title"
+          },
+          "buyer_name": {
+            "label": "Buyer"
+          },
+          "deadline_date": {
+            "label": "Deadline"
+          },
+          "estimated_value": {
+            "label": "Value"
+          },
+          "currency": {
+            "label": "Currency"
+          },
+          "winning_suppliers": {
+            "label": "Winning suppliers"
+          },
+          "official_url": {
+            "label": "Official URL",
+            "format": "link"
+          }
+        }
+      }
+    }
+  }
+}

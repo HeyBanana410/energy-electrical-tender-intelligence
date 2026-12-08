@@ -1,0 +1,93 @@
+{
+  "title": "Energy & Electrical Tender Intelligence",
+  "description": "Find matched energy and electrical procurement notices and award results.",
+  "type": "object",
+  "schemaVersion": 1,
+  "properties": {
+    "category": {
+      "title": "Category",
+      "description": "Energy or electrical procurement category.",
+      "type": "string",
+      "editor": "select",
+      "enum": [
+        "all",
+        "solar_bess",
+        "electrical_equipment"
+      ],
+      "enumTitles": [
+        "All energy and electrical",
+        "Solar PV and battery storage",
+        "Transformers, switchgear, substations and HV cables"
+      ],
+      "default": "all"
+    },
+    "keywords": {
+      "title": "Additional keywords",
+      "description": "Add phrase matches to the selected vertical rules. Keyword-only matches use the custom tag.",
+      "type": "array",
+      "editor": "stringList",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "countries": {
+      "title": "Buyer countries",
+      "description": "ISO 3166-1 alpha-2 buyer countries, e.g. DE, FR, ES, GB. Leave empty for all countries.",
+      "type": "array",
+      "editor": "stringList",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z]{2}$"
+      },
+      "default": []
+    },
+    "notice_types": {
+      "title": "Notice types",
+      "description": "Tender notices, award results, or both.",
+      "type": "string",
+      "editor": "select",
+      "enum": [
+        "both",
+        "tender",
+        "award"
+      ],
+      "enumTitles": [
+        "Tenders and awards",
+        "Active tenders only",
+        "Award results only"
+      ],
+      "default": "both"
+    },
+    "published_days_back": {
+      "title": "Publication lookback in days",
+      "description": "Filter by source publication date using UTC calendar days, including today.",
+      "type": "integer",
+      "editor": "number",
+      "minimum": 1,
+      "maximum": 60,
+      "default": 7
+    },
+    "active_only": {
+      "title": "Exclude expired tenders",
+      "description": "Exclude tender notices with a past submission deadline. Award results are retained.",
+      "type": "boolean",
+      "default": false
+    },
+    "deduplicate": {
+      "title": "Skip previously delivered notices",
+      "description": "Keep a 90-day history in the account's named Apify Key-Value Store.",
+      "type": "boolean",
+      "default": true
+    },
+    "max_results": {
+      "title": "Maximum results",
+      "description": "Maximum number of matching notices to write in one run.",
+      "type": "integer",
+      "editor": "number",
+      "minimum": 1,
+      "maximum": 1000,
+      "default": 50
+    }
+  }
+}

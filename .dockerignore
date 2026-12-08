@@ -1,0 +1,9 @@
+.git
+.venv
+.github
+.env
+storage
+tests
+ops
+**/__pycache__
+sample_verification.md
