@@ -1,0 +1,13 @@
+{
+  "actorOutputSchemaVersion": 1,
+  "title": "Energy and electrical tender results",
+  "description": "Matched tender notices and award results from EU TED and UK Find a Tender.",
+  "properties": {
+    "results": {
+      "type": "string",
+      "title": "Tender and award results",
+      "description": "Normalized energy and electrical procurement notices.",
+      "template": "{{links.apiDefaultDatasetUrl}}/items"
+    }
+  }
+}

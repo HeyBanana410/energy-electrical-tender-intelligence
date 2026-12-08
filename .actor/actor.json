@@ -5,6 +5,7 @@
   "description": "Search official EU TED and UK Find a Tender notices for solar PV, BESS, transformers, switchgear, substations, HV cables and grid projects.",
   "version": "0.1",
   "input": "./input_schema.json",
+  "output": "./output_schema.json",
   "dockerfile": "../Dockerfile",
   "readme": "../README.md",
   "storages": {
