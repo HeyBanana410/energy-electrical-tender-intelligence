@@ -1,90 +1,125 @@
 # Energy & Electrical Tender Intelligence
 
-Find public procurement opportunities and contract award results for **Solar PV, battery energy storage systems (BESS), transformers, switchgear, substations, high-voltage cable, grid connections and M&E**. This Python Apify Actor searches **EU Tenders Electronic Daily (TED)** and **UK Find a Tender (OCDS)**, converts the results into one dataset, and links each row to the issuing portal.
+Find **Solar PV tender leads, BESS procurement intelligence, and electrical grid equipment tenders** in one Apify dataset. This EU TED API scraper also reads the UK Find a Tender API to collect public tenders and award notices. Each result links to the official publication and includes the buyer, technical category, submission deadline, and published value when available.
 
-Use it for supplier prospecting, bid qualification, competitor tracking, solar and grid infrastructure pipelines, and procurement alerts. Matching combines Common Procurement Vocabulary (CPV) families with multilingual notice titles and descriptions. Award rows include supplier names when published.
+Bid teams can shortlist open opportunities by buyer country, technology, capacity, and days remaining. Suppliers and market intelligence teams can track published winners for substation, transformer, switchgear, high-voltage cable, and grid connection contracts.
 
-## Inputs
+## Quick start
 
-| Field | Type | Default | Behavior |
-| --- | --- | --- | --- |
-| `category` | String | `all` | Choose `all`, `solar_bess` or `electrical_equipment`. |
-| `keywords` | String array | `[]` | Add phrase matches to the selected built-in rules. A row found only by an added phrase has the `custom` tag. |
-| `countries` | String array | `[]` | Filter by buyer country using ISO alpha-2 codes such as `DE`, `FR`, `ES` and `GB`. An empty list searches all countries. |
-| `notice_types` | String | `both` | `both` includes tenders and award results, `tender` includes open tenders, and `award` includes award results. |
-| `published_days_back` | Integer | `7` | Publication lookback from 1 to 60 UTC calendar days, including the current UTC day. |
-| `active_only` | Boolean | `false` | Excludes known closed or expired tenders. Award results and tenders with an unreported deadline can still appear. |
-| `deduplicate` | Boolean | `true` | Skips notice IDs delivered in the prior 90-day window for this run's Apify account. |
-| `max_results` | Integer | `50` | Maximum matching dataset rows, from 1 to 1,000, subject to the run's charge limit. |
-
-Example input for UK and EU solar and storage opportunities.
+Run `<owner>/energy-electrical-tender-intelligence` in Apify Console with this input to find open solar and battery storage tenders in Germany, France, and the UK. Open **Overview** to review the results and follow each official notice link.
 
 ```json
 {
   "category": "solar_bess",
-  "keywords": ["grid-scale battery"],
-  "countries": ["DE", "FR", "ES", "GB"],
+  "countries": ["DE", "FR", "GB"],
+  "sub_categories": ["Solar PV", "BESS"],
   "notice_types": "tender",
-  "published_days_back": 14,
-  "active_only": true,
-  "deduplicate": true,
+  "published_days_back": 7,
+  "deduplicate_across_runs": true,
   "max_results": 50
 }
 ```
 
-## Output
+## Input parameters
 
-Each dataset item represents one published notice. The following real TED tender illustrates the field layout.
+| Field | Type | Default | Behavior |
+| --- | --- | --- | --- |
+| `category` | String | `all` | Choose `all`, `solar_bess`, or `electrical_equipment`. |
+| `keywords` | String array | `[]` | Add title and description phrases to the built-in matching rules. Keyword-only matches use the `custom` tag. |
+| `countries` | String array | `[]` | Filter by the buyer's ISO alpha-2 country code, such as `DE`, `FR`, `ES`, or `GB`. `UK` is an alias for `GB`. Empty includes all supported countries. |
+| `sub_categories` | String array | `[]` | Filter matches by their primary technology. Choose `Solar PV`, `BESS`, `Substation & Transformer`, `HV Cables & Grid`, `EV Charging`, or `Other Energy`. Empty includes all six. |
+| `notice_types` | String | `both` | Choose `both` for tenders and awards, `tender` for open tenders, or `award` for award results. |
+| `published_days_back` | Integer | `7` | Publication lookback of 1 to 60 UTC calendar days, including the current UTC date. |
+| `active_only` | Boolean | `false` | Exclude known closed or expired tenders. Award results and tenders with no reported deadline can still appear. |
+| `deduplicate_across_runs` | Boolean | `true` | Skip previously delivered notice IDs retained in the account's named Key-Value Store. Set to `false` for replays. |
+| `deduplicate` | Boolean | `true` | Legacy cross-run switch. Setting either deduplication switch to `false` disables cross-run history. |
+| `max_results` | Integer | `50` | Maximum matching dataset rows, from 1 to 1,000, subject to the run's charge limit. |
 
-```json
-{
-  "notice_id": "TED-850684-2026",
-  "source": "TED",
-  "notice_type": "TENDER",
-  "category_tag": "solar_bess",
-  "title": "Poland – Solar photovoltaic modules – Energia dla środowiska - klaster energii na terenie Gminy Będzino",
-  "buyer_name": "Gmina Będzino",
-  "country": "PL",
-  "published_date": "2026-12-08",
-  "deadline_date": "2027-01-11",
-  "estimated_value": null,
-  "currency": null,
-  "cpv_codes": ["09331200", "09332000", "31430000", "71314200"],
-  "winning_suppliers": [],
-  "official_url": "https://ted.europa.eu/en/notice/-/detail/850684-2026"
-}
+## Dataset fields
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `notice_id` | String | Stable published notice ID with a `TED-` or `FTS-` prefix. Use it as the downstream deduplication or CRM upsert key. |
+| `source` | String | Publishing feed, `TED` or `FTS`. |
+| `notice_type` | String | `TENDER` for a procurement competition or `AWARD` for an award result. |
+| `category_tag` | String | Broad match category, `solar_bess`, `electrical_equipment`, or `custom`. |
+| `title` | String | Published notice title, with English preferred where available. |
+| `buyer_name` | String or `null` | Published buyer name. |
+| `country` | String or `null` | ISO alpha-2 buyer country code. Find a Tender records use `GB`. |
+| `published_date` | Date string | Source publication date in `YYYY-MM-DD` format. |
+| `deadline_date` | Date string or `null` | Published submission date in `YYYY-MM-DD` format. When TED supplies multiple lot deadlines, the latest is used. |
+| `estimated_value` | Number or `null` | Published procurement estimate when available. Award notices can fall back to a reported total or a single contract or award amount. |
+| `currency` | String or `null` | Published currency code, such as `EUR` or `GBP`. Amounts stay in their reported currency. |
+| `cpv_codes` | String array | Unique eight-digit Common Procurement Vocabulary codes. |
+| `winning_suppliers` | String array | Unique supplier names reported in award notices. Empty when unavailable or for tenders. |
+| `official_url` | String | Official publication link for verifying scope, deadlines, value, and amendments. |
+| `capacity_spec` | String | Electrical ratings found in titles and descriptions, such as `50 MW; 200 MWh; 110 kV`. Empty when no rating is found. |
+| `days_remaining` | Integer or `null` | UTC submission date minus the UTC run date. `0` means the deadline falls on the run date. Negative values indicate past dates. |
+| `sub_category` | String | One primary technical category. The classifier checks the title, then descriptions, then CPV codes and uses `Other Energy` when no specific rule matches. |
+
+## Incremental delivery and billing
+
+Schedule runs under the same Apify account to reuse the named Key-Value Store. The Actor keeps up to the 50,000 most recently delivered notice IDs within a 90-day UTC retention window. The history is shared across tasks for that account. Use a single run and route its dataset downstream when multiple teams need alerts for the same notice. Separately published tenders, amendments, and awards can have different IDs and are treated as distinct notices. [Apify Key-Value Store documentation](https://docs.apify.com/platform/storage/key-value-store)
+
+The Actor skips retained IDs before writing a dataset row or charging a `matched-notice` event. With per-event pricing enabled, the Actor attempts one `matched-notice` charge per newly stored result. Disabling cross-run history allows the same notice to be delivered and charged again on a later run. Each run still emits each ID at most once.
+
+Dataset writes, history writes, and charges are separate Apify operations. An interruption after the dataset accepts a row and before its history is saved can lead to redelivery. For webhook and notification retries, deduplicate downstream on `notice_id` and retain the run ID so you can replay a failed delivery from the same dataset.
+
+## Automation & Webhook Integration
+
+- **n8n**. Add a daily Schedule Trigger, then use Apify **Run Actor** with **Wait for finish** enabled. On `SUCCEEDED`, pass the returned `defaultDatasetId` to **Get Dataset Items**. Send new rows to Slack, aggregate them into an email digest, or upsert CRM records by `notice_id`. [Apify n8n integration](https://docs.apify.com/integrations/n8n)
+- **Make**. Run an Apify **Run an Actor** module on a daily scenario schedule with synchronous execution enabled. Use the run's default dataset ID in **Get Dataset Items**, then route rows to Slack, Email, or your CRM. [Apify Make integration](https://docs.apify.com/integrations/make)
+- **Webhook delivery**. If Apify owns the daily schedule, attach an `ACTOR.RUN.SUCCEEDED` webhook to the scheduled task and point it at your n8n Webhook or Make Custom Webhook URL. Use `eventData.actorRunId` to retrieve that run's dataset items. Skip notifications for an empty dataset. [Apify webhook events](https://docs.apify.com/integrations/webhooks/events)
+
+### Python daily run and Slack digest
+
+Install `apify-client>=2.5,<3` for this example. Set `APIFY_TOKEN`, `APIFY_ACTOR_ID` to your deployed Actor ID or `owner/actor-name`, and `SLACK_WEBHOOK_URL` in your scheduler's secret store. Run the script once a day from cron or Task Scheduler.
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+from apify_client import ApifyClient
+
+client = ApifyClient(os.environ["APIFY_TOKEN"])
+run = client.actor(os.environ["APIFY_ACTOR_ID"]).call(run_input={
+    "countries": ["DE", "GB"],
+    "sub_categories": ["Solar PV", "BESS"],
+    "notice_types": "tender",
+    "published_days_back": 7,
+    "deduplicate_across_runs": True,
+    "max_results": 10,
+})
+if not run or run["status"] != "SUCCEEDED":
+    raise SystemExit("Apify run did not succeed")
+
+dataset_id = run["defaultDatasetId"]
+rows = list(client.dataset(dataset_id).iterate_items())
+if rows:
+    lines = [f"{row['sub_category']}: {row['title']} — {row['official_url']}" for row in rows]
+    message = "New energy tenders\n" + "\n".join(lines)
+    request = Request(
+        os.environ["SLACK_WEBHOOK_URL"],
+        data=json.dumps({"text": message, "mrkdwn": False}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    print(f"Apify run {run['id']}, dataset {dataset_id}", flush=True)
+    with urlopen(request, timeout=15) as response:
+        response.read()
 ```
 
-Award rows use `notice_type: "AWARD"` and list unique published winners. The amount is the procurement estimate where available. Otherwise an award may use a reported total or a single contract or award amount. Original currencies are retained. Missing scalar values are JSON `null` and missing lists are empty arrays. Submission deadlines retain the source calendar date. When multiple TED lot deadlines are available, the latest deadline determines eligibility. Multi-lot and general electrical-works results can cover broader projects. Review the official notice for lot-level scope, opening status, value basis and amendments.
+API and MCP consumers can run the Actor by its Store ID with the same JSON input and retrieve rows from the run's `defaultDatasetId`. [Apify Python client](https://docs.apify.com/api/client/python/docs) · [Apify MCP documentation](https://docs.apify.com/mcp)
 
-### Pay per event and duplicate handling
+## Official data sources
 
-With per-event pricing enabled, one `matched-notice` event follows each successfully stored new result. A repeated notice ID within a run, or within the default 90-day history, produces zero duplicate events. Unmatched rows and empty searches produce zero events. With `deduplicate: false`, notices can be delivered and charged again on a later run. Source prefixes keep the two identifier namespaces separate. Related publications with different IDs, such as a tender and subsequent award or new published amendment, are distinct notices.
+- **EU Tenders Electronic Daily (TED)**. Procurement notices from the Publications Office of the European Union. Check the TED legal notice for terms of reuse. [TED Search API](https://docs.ted.europa.eu/api/latest/search.html) · [TED legal notice](https://ted.europa.eu/en/legal-notice)
+- **UK Find a Tender**. Official Open Contracting Data Standard (OCDS) release packages. Contains public sector information licensed under the Open Government Licence v3.0. [GOV.UK open contracting data](https://www.gov.uk/government/publications/open-contracting) · [Open Government Licence](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)
 
-The Actor stores `processed_notices.json` in a named Key-Value Store. Cloud runs for the same user serialize deduplication writes with a leased Apify request queue lock. Dataset writes, history writes and charges are separate platform operations. If a run loses its connection after Apify accepts a dataset write and before history is saved, retrying can deliver the row again. A charge failure after a recorded delivery is logged and is never deliberately retried.
+Both source feeds are public. See the [live verification sample](sample_verification.md) for examples from the two portals.
 
-## API and MCP
-
-Run the published Actor by its Store ID, `<owner>/energy-electrical-tender-intelligence`, with the input fields above. In Apify Console, use the **Overview** view to open the original notices. Retrieve the full dataset through the run's `defaultDatasetId`.
-
-```bash
-curl --fail-with-body -X POST \
-  -H "Authorization: Bearer $APIFY_TOKEN" \
-  -H "Content-Type: application/json" \
-  --data '{"category":"solar_bess","notice_types":"award","max_results":10}' \
-  "https://api.apify.com/v2/actors/<owner>~energy-electrical-tender-intelligence/run-sync-get-dataset-items"
-```
-
-In an MCP client connected to Apify, resolve the Actor by Store ID and call it with the same JSON. Example request for an agent: “Use `<owner>/energy-electrical-tender-intelligence` to find electrical equipment awards in DE and GB from the last 14 days. Return the buyer, supplier, currency, value and official link.” The dataset schema describes the row fields to MCP clients. [Apify MCP documentation](https://docs.apify.com/platform/integrations/mcp)
-
-## Official sources and reuse
-
-- **TED** data comes from the Publications Office of the European Union. Its legal notice permits commercial and non-commercial reuse of published procurement notices unless otherwise indicated. This Actor normalizes the published data and links to the original publications. Source: European Union, TED. [TED Search API](https://docs.ted.europa.eu/ODS/latest/reuse/search-api.html) · [TED reuse terms](https://ted.europa.eu/en/legal-notice)
-- **Find a Tender** is the UK Cabinet Office's official OCDS feed. Contains public sector information licensed under the Open Government Licence v3.0. [Find a Tender OCDS documentation](https://www.gov.uk/government/publications/open-contracting) · [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)
-
-Both feeds are public and require no source API key. Find a Tender v1.0 returned an empty release package when requested with `stages=tender,award` during live verification. The Actor uses the unfiltered cursor feed and selects the requested stages from release tags, which also preserves combined tags and notices under the current UK regime. See the [live verification sample](sample_verification.md) for results from both portals.
-
-## Run locally and publish
+## Local development and publishing
 
 ```bash
 python -m venv .venv
@@ -94,12 +129,12 @@ python -m pytest -q
 python -m src
 ```
 
-For custom local input, put the JSON in `storage/key_value_stores/default/INPUT.json`. Local development and testing can use the Apify CLI with `apify run`. To publish the first reviewed build, authenticate the CLI, run `apify push --build-tag latest`, and complete the Store listing in Apify Console. Under Pay per event, configure `matched-notice` as the only paid event and set the price. Leave pricing for Actor start and `apify-default-dataset-item` at zero to avoid an additional charge. [Apify pay-per-event configuration](https://docs.apify.com/platform/actors/monetize/pay-per-event)
+Place custom local input in `storage/key_value_stores/default/INPUT.json` or run through the Apify CLI with `apify run`. Publish a reviewed build with `apify push --build-tag latest`. In Apify Console, configure `matched-notice` as the only paid event and leave Actor start and default dataset item charges at zero. [Apify pay-per-event pricing](https://docs.apify.com/platform/actors/monetize/pay-per-event)
 
-## Automated operations
+## Canary monitoring
 
-Connect the Actor to this repository so Apify builds from `main` when new revisions are deployed. Use a non-production build tag such as `candidate` for those builds to keep the Store's `latest` on the reviewed release. The workflow picks the newest successful build already available in Apify, updates only the `beta` tag, then starts a 14-day canary with `max_results: 5` and `deduplicate: false`. It verifies the selected build ID, terminal run status, row count, dataset schema and unique IDs, then reports the result via Telegram. A source outage can fail the canary. A workflow triggered by a push can test an earlier build when the new one is still building.
+Use a candidate build tag for repository builds so the Store's `latest` remains the reviewed release. The GitHub workflow selects the latest successful Apify build, updates the `beta` tag, and checks a 14-day run for up to five unique, schema-valid rows. The canary disables cross-run history with both switches, so regular deliveries cannot suppress its test results. Feed outages, limited source coverage, or charge limits can affect the row count.
 
-Configure GitHub Actions secrets `APIFY_TOKEN`, `APIFY_ACTOR_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` and `GEMINI_API_KEY`. The optional repository variable `GEMINI_MODEL` overrides `gemini-2.5-flash`. On a repairable failure, the workflow sends redacted run-log excerpts and relevant source code to Gemini. A proposal is limited to existing Actor source files. A separate job runs pytest without service secrets, and a final job automatically commits and pushes the verified proposal to `autofix/<run-id>-<attempt>`. Repairs are available for review and merge into `main`. Telegram reports success, a failed repair, failed tests or a diagnosis without a source patch.
+The workflow runs on pushes to `main` and manual dispatches. To run a six-hour smoke check, point an external scheduler at the GitHub workflow dispatch endpoint for `autonomous_ops.yml` with `{"ref":"main"}` and a token with Actions write access. GitHub serializes concurrent runs. [GitHub workflow dispatch API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
 
-For an external trigger, configure cron-job.org to send an HTTPS `POST` to GitHub's [workflow dispatch endpoint](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) for `autonomous_ops.yml`. Use a GitHub token with Actions write access and JSON body `{"ref":"main"}`. The workflow also triggers on pushes to `main` and serializes concurrent dispatches.
+Configure `APIFY_TOKEN`, `APIFY_ACTOR_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, and `GEMINI_API_KEY` as GitHub Actions secrets. Set `GEMINI_MODEL` as a repository variable to override the default. On a repairable failure, the workflow can send redacted run logs and relevant source to Gemini, run tests in a separate job, and push verified changes to an `autofix/<run-id>-<attempt>` branch for review. Telegram reports the outcome.

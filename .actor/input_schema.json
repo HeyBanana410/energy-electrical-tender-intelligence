@@ -94,7 +94,13 @@
     },
     "deduplicate": {
       "title": "Skip previously delivered notices",
-      "description": "Keep a 90-day history in the account's named Apify Key-Value Store.",
+      "description": "Legacy cross-run deduplication switch. Setting either deduplication switch to false disables cross-run history.",
+      "type": "boolean",
+      "default": true
+    },
+    "deduplicate_across_runs": {
+      "title": "Deduplicate across runs",
+      "description": "Use a named Apify Key-Value Store to keep up to 50,000 previously delivered notice IDs from the last 90 days. Within-run deduplication is always enabled.",
       "type": "boolean",
       "default": true
     },

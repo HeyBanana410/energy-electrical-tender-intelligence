@@ -185,6 +185,7 @@ def test_schema_defaults_and_outputs(ted, fts):
 
 @pytest.mark.parametrize("invalid", [{"published_days_back": 61}, {"max_results": True},
                                       {"deduplicate": "false"}, {"countries": ["EU"]},
+                                      {"deduplicate_across_runs": "false"},
                                       {"keywords": "solar"}, {"notice_types": "other"},
                                       {"sub_categories": "BESS"}, {"sub_categories": ["Wind"]},
                                       {"sub_categories": [None]}, []])
@@ -366,15 +367,56 @@ def test_no_charge_or_history_after_failed_push(monkeypatch):
     store.set_value.assert_not_awaited()
 
 
-def test_charge_failure_is_nonfatal_and_dedup_false_is_run_local(monkeypatch):
+@pytest.mark.parametrize("input_overrides", [
+    {"deduplicate_across_runs": False, "deduplicate": True},
+    {"deduplicate_across_runs": True, "deduplicate": False},
+])
+def test_charge_failure_is_nonfatal_and_dedup_false_is_run_local(monkeypatch, input_overrides):
     monkeypatch.setattr(main, "matching_notices",
                         lambda *_: (item for item in [{"notice_id": "1"}, {"notice_id": "1"}]))
-    actor, _ = fake_actor({"1": "2026-12-08"})
+    actor, store = fake_actor({"1": "2026-12-08"})
     actor.charge.side_effect = RuntimeError("charging disabled")
-    assert asyncio.run(main.run(actor, main.Settings(deduplicate=False), NOW)) == 1
+    assert asyncio.run(main.run(actor, main.Settings.from_input(input_overrides), NOW)) == 1
     actor.open_key_value_store.assert_not_awaited()
+    store.get_value.assert_not_awaited()
+    store.set_value.assert_not_awaited()
     actor.push_data.assert_awaited_once()
     actor.charge.assert_awaited_once_with(event_name="matched-notice")
+
+
+def test_cross_run_dedup_uses_existing_named_store(monkeypatch):
+    monkeypatch.setattr(main, "matching_notices",
+                        lambda *_: (item for item in [{"notice_id": "TED-123456-2026"}]))
+    first, store = fake_actor()
+    second, _ = fake_actor()
+    second.open_key_value_store.return_value = store
+    settings = main.Settings.from_input({"deduplicate_across_runs": True})
+
+    assert asyncio.run(main.run(first, settings, NOW)) == 1
+    assert asyncio.run(main.run(second, settings, NOW + timedelta(days=1))) == 0
+    for actor in (first, second):
+        actor.open_key_value_store.assert_awaited_once_with(name=main.HISTORY_STORE)
+    assert store.record == {"TED-123456-2026": TODAY.isoformat()}
+    first.charge.assert_awaited_once_with(event_name="matched-notice")
+    second.push_data.assert_not_awaited()
+    second.charge.assert_not_awaited()
+
+
+def test_history_capacity_prunes_existing_records_and_new_writes(monkeypatch):
+    assert main.HISTORY_CAPACITY == 50_000
+    monkeypatch.setattr(main, "HISTORY_CAPACITY", 3)
+    monkeypatch.setattr(main, "matching_notices",
+                        lambda *_: (item for item in [{"notice_id": "new"}]))
+    same_day = TODAY.isoformat()
+    actor, store = fake_actor({"first": same_day, "oldest": "2026-12-07",
+                               "second": same_day, "third": same_day})
+
+    assert asyncio.run(main.run(actor, main.Settings(), NOW + timedelta(days=1))) == 1
+    assert store.set_value.await_args_list == [
+        call(main.HISTORY_KEY, {"first": same_day, "second": same_day, "third": same_day}),
+        call(main.HISTORY_KEY, {"second": same_day, "third": same_day, "new": "2026-12-09"}),
+    ]
+    assert store.record == {"second": same_day, "third": same_day, "new": "2026-12-09"}
 
 
 def test_empty_and_budget_exhausted(monkeypatch):
@@ -448,6 +490,7 @@ def test_canary_skips_failed_builds_and_patches_beta_only(monkeypatch):
     assert request.call_args_list[2].kwargs["json"] == {"taggedBuilds": {"beta": {"buildId": "b"}}}
     assert request.call_args.kwargs["params"]["build"] == "beta"
     assert request.call_args.kwargs["json"]["deduplicate"] is False
+    assert request.call_args.kwargs["json"]["deduplicate_across_runs"] is False
     assert request.call_args.kwargs["json"]["max_results"] == 5
     assert state["item_count"] == 5
 

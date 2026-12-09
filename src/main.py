@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+from heapq import nsmallest
 from uuid import uuid4
 
 from apify import Actor
@@ -17,6 +18,7 @@ EVENT = "matched-notice"
 HISTORY_STORE = "energy-electrical-tender-intelligence"
 HISTORY_KEY = "processed_notices.json"
 HISTORY_DAYS = 90
+HISTORY_CAPACITY = 50_000
 LEASE_SECONDS = 120
 
 
@@ -31,6 +33,7 @@ class Settings:
     deduplicate: bool = True
     max_results: int = 50
     sub_categories: frozenset[str] = frozenset()
+    deduplicate_across_runs: bool = True
 
     @classmethod
     def from_input(cls, raw: dict) -> "Settings":
@@ -49,7 +52,7 @@ class Settings:
             if type(value) is not int or not 1 <= value <= maximum:
                 raise ValueError(f"{name} must be an integer from 1 to {maximum}")
             values[name] = value
-        for name in ("active_only", "deduplicate"):
+        for name in ("active_only", "deduplicate", "deduplicate_across_runs"):
             value = raw.get(name, getattr(settings, name))
             if not isinstance(value, bool):
                 raise ValueError(f"{name} must be a boolean")
@@ -119,13 +122,23 @@ def matching_notices(settings: Settings, now: datetime) -> Iterator[dict]:
             records.close()
 
 
+def trim_history(history: dict[str, str]) -> None:
+    excess = len(history) - HISTORY_CAPACITY
+    if excess > 0:
+        # Dates sort oldest first. For the same date, evict earlier insertions first.
+        for notice_id in nsmallest(excess, history, key=history.__getitem__):
+            del history[notice_id]
+
+
 def prune_history(raw: object, today: date) -> dict[str, str]:
     cutoff = today - timedelta(days=HISTORY_DAYS - 1)
-    return {
-        key: value for key, value in raw.items()
+    history = {
+        key: day.isoformat() for key, value in raw.items()
         if isinstance(key, str) and isinstance(value, str)
         and (day := iso_day(value)) is not None and day >= cutoff
     } if isinstance(raw, dict) else {}
+    trim_history(history)
+    return history
 
 
 async def history_queue(actor, history_name: str):
@@ -157,12 +170,15 @@ async def history_lock(queue):
 
 async def run(actor, settings: Settings, now: datetime) -> int:
     today = now.astimezone(UTC).date()
+    recorded_on = today.isoformat()
+    # Either switch can opt out, including legacy inputs with deduplicate=false.
+    persistent_history = settings.deduplicate and settings.deduplicate_across_runs
     # A Store Actor may run for different customer accounts. Keep histories
     # scoped to the run user even if credentials can see shared storages.
-    cloud_history = settings.deduplicate and actor.is_at_home()
+    cloud_history = persistent_history and actor.is_at_home()
     user_id = actor.configuration.user_id if cloud_history else None
     history_name = f"{HISTORY_STORE}-{user_id}" if user_id else HISTORY_STORE
-    store = await actor.open_key_value_store(name=history_name) if settings.deduplicate else None
+    store = await actor.open_key_value_store(name=history_name) if persistent_history else None
     queue = await history_queue(actor, history_name) if cloud_history else None
     seen = set()
     if store is not None:
@@ -198,7 +214,8 @@ async def run(actor, settings: Settings, now: datetime) -> int:
                 seen.add(notice_id)
                 written += 1
                 if store is not None:
-                    history[notice_id] = today.isoformat()
+                    history[notice_id] = recorded_on
+                    trim_history(history)
                     await store.set_value(HISTORY_KEY, history)
                 try:
                     await actor.charge(event_name=EVENT)

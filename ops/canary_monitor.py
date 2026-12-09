@@ -93,7 +93,8 @@ def check(session: requests.Session, actor_id: str, state: dict) -> None:
     started = api_json(
         session, "POST", f"{actor_path}/runs",
         params={"build": "beta", "timeout": RUN_TIMEOUT_SECONDS},
-        json={"max_results": 5, "deduplicate": False, "published_days_back": 14},
+        json={"max_results": 5, "deduplicate_across_runs": False,
+              "deduplicate": False, "published_days_back": 14},
     )["data"]
     state["run_id"] = started["id"]
     completed = wait_for_run(session, started["id"])
