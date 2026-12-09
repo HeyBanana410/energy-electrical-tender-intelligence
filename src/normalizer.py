@@ -12,6 +12,14 @@ from .taxonomy import cpv_code
 
 UTC = timezone.utc
 NOTICE_NUMBER = re.compile(r"\d+-\d{4}", re.ASCII)
+CAPACITY_UNITS = {unit.lower(): unit for unit in (
+    "kW", "MW", "GW", "kWh", "MWh", "GWh", "kV", "kVA", "MVA",
+)}
+CAPACITY_PATTERN = re.compile(
+    rf"\b(?P<amount>\d+(?:\s\d{{3}})*(?:[.,]\d+)*)\s*"
+    rf"(?P<unit>{'|'.join(CAPACITY_UNITS)})\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -47,6 +55,21 @@ def unique_strings(value: object) -> list[str]:
     for entry in strings(value):
         entries.setdefault(entry.casefold(), entry)
     return list(entries.values())
+
+
+def capacity_spec(texts: tuple[str, ...]) -> str:
+    matches = (
+        f"{match['amount']} {CAPACITY_UNITS[match['unit'].lower()]}"
+        for text in texts for match in CAPACITY_PATTERN.finditer(text)
+    )
+    return "; ".join(dict.fromkeys(matches))
+
+
+def days_remaining(deadline: datetime | None, today: date | None) -> int | None:
+    if deadline is None:
+        return None
+    today = today if today is not None else datetime.now(UTC).date()
+    return (deadline.astimezone(UTC).date() - today).days
 
 
 def iso_day(value: str | None) -> date | None:
@@ -113,7 +136,7 @@ def ted_deadline(row: dict) -> datetime | None:
     return None
 
 
-def normalize_ted(row: dict) -> Notice | None:
+def normalize_ted(row: dict, *, today: date | None = None) -> Notice | None:
     kind = first(row.get("notice-type"))
     if kind in TENDER_TYPES:
         stage = "TENDER"
@@ -144,6 +167,7 @@ def normalize_ted(row: dict) -> Notice | None:
     }
     texts = tuple(strings([row.get(key) for key in
                           ("notice-title", "title-proc", "title-lot", "description-proc", "description-lot")]))
+    item.update(capacity_spec=capacity_spec(texts), days_remaining=days_remaining(deadline, today))
     return Notice(item, texts, deadline)
 
 
@@ -166,7 +190,7 @@ def fts_value(value: dict | None) -> tuple[float | None, str | None]:
     return paired_value(amount, value.get("currency"))
 
 
-def normalize_fts(row: dict) -> Notice | None:
+def normalize_fts(row: dict, *, today: date | None = None) -> Notice | None:
     tags = set(row.get("tag") or [])
     if tags & {"tenderCancellation", "awardCancellation"}:
         return None
@@ -232,5 +256,6 @@ def normalize_fts(row: dict) -> Notice | None:
     }
     texts = tuple(strings([title, *[[record.get("title"), record.get("description")]
                                   for record in records]]))
+    item.update(capacity_spec=capacity_spec(texts), days_remaining=days_remaining(deadline, today))
     return Notice(item, texts, deadline, tender.get("status") in
                   {"cancelled", "complete", "unsuccessful", "withdrawn", "terminated"})

@@ -117,6 +117,19 @@
         "description": "Official notice page for verification.",
         "type": "string",
         "format": "uri"
+      },
+      "capacity_spec": {
+        "title": "Capacity specification",
+        "description": "Electrical ratings found in notice titles and descriptions, separated by semicolons.",
+        "type": "string"
+      },
+      "days_remaining": {
+        "title": "Days remaining",
+        "description": "Difference between the UTC deadline date and the UTC run date, if a deadline is available.",
+        "type": [
+          "integer",
+          "null"
+        ]
       }
     },
     "required": [
@@ -151,7 +164,9 @@
           "estimated_value",
           "currency",
           "winning_suppliers",
-          "official_url"
+          "official_url",
+          "capacity_spec",
+          "days_remaining"
         ]
       },
       "display": {
@@ -187,6 +202,12 @@
           "official_url": {
             "label": "Official URL",
             "format": "link"
+          },
+          "capacity_spec": {
+            "label": "Capacity specification"
+          },
+          "days_remaining": {
+            "label": "Days remaining"
           }
         }
       }

@@ -64,13 +64,14 @@ def test_taxonomy(text, codes, category, extra, expected):
 
 
 def test_ted_fields_and_deadline(ted):
-    notice = normalize_ted(ted)
+    notice = normalize_ted(ted, today=TODAY)
     assert notice.item == {
         "notice_id": "TED-123456-2026", "source": "TED", "notice_type": "TENDER",
         "title": "Solar PV", "buyer_name": "City of Essen", "country": "DE",
         "published_date": "2026-12-08", "deadline_date": "2026-12-09",
         "estimated_value": 125000.50, "currency": "EUR", "cpv_codes": ["09332000"],
         "winning_suppliers": [], "official_url": "https://ted.europa.eu/en/notice/-/detail/123456-2026",
+        "capacity_spec": "", "days_remaining": 1,
     }
     assert notice.deadline.astimezone(timezone.utc).hour == 22
     ted.update({"notice-type": "can-standard", "estimated-value-proc": None,
@@ -82,6 +83,17 @@ def test_ted_fields_and_deadline(ted):
     assert award["winning_suppliers"] == ["Supplier", "Other supplier"]
 
 
+def test_ted_capacity_from_multilingual_titles_and_descriptions(ted):
+    ted.update({
+        "notice-title": {"eng": "50MW solar installation", "deu": "Solaranlage mit 50 MW"},
+        "description-lot": {"eng": ["Battery storage with 200 mwh and a 110 kV connection.",
+                                    "Upgrade to 400 kV with a 2 500kVA transformer."]},
+    })
+    assert normalize_ted(ted, today=TODAY).item["capacity_spec"] == (
+        "50 MW; 200 MWh; 110 kV; 400 kV; 2 500 kVA"
+    )
+
+
 def test_fts_ocds_lots_and_winners(fts):
     item = normalize_fts(fts).item
     assert item == {
@@ -90,6 +102,7 @@ def test_fts_ocds_lots_and_winners(fts):
         "published_date": "2026-12-07", "deadline_date": None, "estimated_value": 12340,
         "currency": "GBP", "cpv_codes": ["31214000"], "winning_suppliers": ["Grid Works Ltd"],
         "official_url": "https://www.find-tender.service.gov.uk/Notice/113456-2026",
+        "capacity_spec": "", "days_remaining": None,
     }
     fts["tag"] = ["planning", "tender"]
     fts["tender"].update({"status": "active", "tenderPeriod": {"endDate": "2026-12-08T22:30:00Z"}})
@@ -100,6 +113,38 @@ def test_fts_ocds_lots_and_winners(fts):
     assert normalize_fts(fts) is None
 
 
+@pytest.mark.parametrize(("end_date", "deadline_date", "remaining"), [
+    ("2026-12-09T00:30:00+01:00", "2026-12-09", 0),
+    ("2026-12-07T22:30:00Z", "2026-12-07", -1),
+    (None, None, None),
+    ("invalid", None, None),
+])
+def test_fts_tender_budget_capacity_and_utc_countdown(fts, end_date, deadline_date, remaining):
+    fts["tag"] = ["tender"]
+    fts["tender"].update({
+        "title": "2.5 MW battery tender", "description": "Includes 5 MWh storage at 11 kV.",
+        "value": {"amount": 0, "amountGross": 100, "currency": "GBP"},
+        "tenderPeriod": {"endDate": end_date},
+    })
+    item = normalize_fts(fts, today=TODAY).item
+    assert item["capacity_spec"] == "2.5 MW; 5 MWh; 11 kV"
+    assert (item["estimated_value"], item["currency"]) == (0, "GBP")
+    assert (item["deadline_date"], item["days_remaining"]) == (deadline_date, remaining)
+
+
+def test_missing_commercial_fields_in_both_sources(ted, fts):
+    for key in ("estimated-value-proc", "estimated-value-cur-proc",
+                "deadline-receipt-tender-date-lot", "deadline-receipt-tender-time-lot"):
+        del ted[key]
+    fts["tag"] = ["tender"]
+    fts["tender"].update(value=None, tenderPeriod=None, description=None)
+    for item in (normalize_ted(ted).item, normalize_fts(fts).item):
+        assert item["capacity_spec"] == ""
+        assert all(item[key] is None for key in (
+            "estimated_value", "currency", "deadline_date", "days_remaining",
+        ))
+
+
 def test_schema_defaults_and_outputs(ted, fts):
     actor = json.loads((ROOT / ".actor/actor.json").read_text())
     input_schema = json.loads((ROOT / ".actor" / actor["input"]).read_text())
@@ -108,12 +153,17 @@ def test_schema_defaults_and_outputs(ted, fts):
     dataset = json.loads((ROOT / ".actor" / actor["storages"]["dataset"]).read_text())
     Draft7Validator.check_schema(dataset["fields"])
     validator = Draft7Validator(dataset["fields"], format_checker=FormatChecker())
-    validator.validate({**normalize_ted(ted).item, "category_tag": "solar_bess"})
+    current_item = {**normalize_ted(ted).item, "category_tag": "solar_bess"}
+    validator.validate(current_item)
+    legacy_item = {key: value for key, value in current_item.items()
+                   if key not in {"capacity_spec", "days_remaining"}}
+    validator.validate(legacy_item)
     validator.validate({**normalize_fts(fts).item, "category_tag": "electrical_equipment"})
     overview = dataset["views"]["overview"]
     assert overview["transformation"]["fields"] == [
         "notice_type", "category_tag", "country", "title", "buyer_name", "deadline_date",
         "estimated_value", "currency", "winning_suppliers", "official_url",
+        "capacity_spec", "days_remaining",
     ]
     assert overview["display"]["properties"]["official_url"]["format"] == "link"
 
@@ -198,8 +248,9 @@ def test_filters_date_country_stage_and_expiry(monkeypatch, ted, fts):
     monkeypatch.setattr(eu_ted, "fetch_notices", lambda *_: (row for row in [old, expired, irrelevant, ted]))
     monkeypatch.setattr(uk_fts, "fetch_notices", lambda *_: (row for row in [fts]))
     settings = main.Settings.from_input({"countries": ["de", "GB"], "active_only": True})
-    assert {r["notice_id"] for r in main.matching_notices(settings, NOW)} == {
-        "TED-123456-2026", "FTS-113456-2026",
+    local_now = NOW.astimezone(timezone(timedelta(hours=13)))
+    assert {r["notice_id"]: r["days_remaining"] for r in main.matching_notices(settings, local_now)} == {
+        "TED-123456-2026": 1, "FTS-113456-2026": None,
     }
     settings = main.Settings.from_input({"countries": ["de"], "notice_types": "tender"})
     assert [r["notice_id"] for r in main.matching_notices(settings, NOW)] == ["TED-123456-2026"]

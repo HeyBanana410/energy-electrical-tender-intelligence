@@ -86,7 +86,7 @@ def matching_notices(settings: Settings, now: datetime) -> Iterator[dict]:
             if row is None:
                 continue
             pending.append((records, normalize))
-            notice = normalize(row)
+            notice = normalize(row, today=today)
             if not notice:
                 continue
             item = notice.item
