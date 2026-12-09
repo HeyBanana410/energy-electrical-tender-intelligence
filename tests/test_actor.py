@@ -13,7 +13,7 @@ from ops import ai_fixer, canary_monitor
 from src import main
 from src.fetchers import eu_ted, http, uk_fts
 from src.normalizer import normalize_fts, normalize_ted
-from src.taxonomy import categorize
+from src.taxonomy import SUB_CATEGORIES, categorize, classify_sub_category
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2026, 12, 8, 12, tzinfo=timezone.utc)
@@ -61,6 +61,19 @@ def fts():
 ])
 def test_taxonomy(text, codes, category, extra, expected):
     assert categorize([text], codes, category, extra) == expected
+
+
+@pytest.mark.parametrize(("title", "description", "codes", "expected"), [
+    ("Rooftop photovoltaics", "New grid connection required", ["31170000"], "Solar PV"),
+    ("Solar PV and BESS", "", ["09332000"], "BESS"),
+    ("Electrical works", "New Umspannwerk with high-voltage cables", [], "Substation & Transformer"),
+    ("Electrical works", "", ["31321300"], "HV Cables & Grid"),
+    ("EV charging points with a transformer", "", ["31170000"], "EV Charging"),
+    ("Equipment supply", "", ["31681500"], "EV Charging"),
+    ("Electrical works", "", ["45310000"], "Other Energy"),
+])
+def test_technical_sub_category(title, description, codes, expected):
+    assert classify_sub_category(title, [description], iter(codes)) == expected
 
 
 def test_ted_fields_and_deadline(ted):
@@ -151,26 +164,30 @@ def test_schema_defaults_and_outputs(ted, fts):
     values = {key: field["default"] for key, field in input_schema["properties"].items()}
     assert main.Settings.from_input(values) == main.Settings()
     dataset = json.loads((ROOT / ".actor" / actor["storages"]["dataset"]).read_text())
+    assert set(input_schema["properties"]["sub_categories"]["items"]["enum"]) == set(SUB_CATEGORIES)
+    assert set(dataset["fields"]["properties"]["sub_category"]["enum"]) == set(SUB_CATEGORIES)
     Draft7Validator.check_schema(dataset["fields"])
     validator = Draft7Validator(dataset["fields"], format_checker=FormatChecker())
-    current_item = {**normalize_ted(ted).item, "category_tag": "solar_bess"}
+    current_item = {**normalize_ted(ted).item, "category_tag": "solar_bess", "sub_category": "Solar PV"}
     validator.validate(current_item)
     legacy_item = {key: value for key, value in current_item.items()
-                   if key not in {"capacity_spec", "days_remaining"}}
+                   if key not in {"capacity_spec", "days_remaining", "sub_category"}}
     validator.validate(legacy_item)
     validator.validate({**normalize_fts(fts).item, "category_tag": "electrical_equipment"})
     overview = dataset["views"]["overview"]
     assert overview["transformation"]["fields"] == [
         "notice_type", "category_tag", "country", "title", "buyer_name", "deadline_date",
         "estimated_value", "currency", "winning_suppliers", "official_url",
-        "capacity_spec", "days_remaining",
+        "capacity_spec", "days_remaining", "sub_category",
     ]
     assert overview["display"]["properties"]["official_url"]["format"] == "link"
 
 
 @pytest.mark.parametrize("invalid", [{"published_days_back": 61}, {"max_results": True},
                                       {"deduplicate": "false"}, {"countries": ["EU"]},
-                                      {"keywords": "solar"}, {"notice_types": "other"}, []])
+                                      {"keywords": "solar"}, {"notice_types": "other"},
+                                      {"sub_categories": "BESS"}, {"sub_categories": ["Wind"]},
+                                      {"sub_categories": [None]}, []])
 def test_invalid_input(invalid):
     with pytest.raises(ValueError):
         main.Settings.from_input(invalid)
@@ -254,6 +271,46 @@ def test_filters_date_country_stage_and_expiry(monkeypatch, ted, fts):
     }
     settings = main.Settings.from_input({"countries": ["de"], "notice_types": "tender"})
     assert [r["notice_id"] for r in main.matching_notices(settings, NOW)] == ["TED-123456-2026"]
+
+
+@pytest.mark.parametrize(("country_filter", "expected"), [
+    ([], ["DE", "GB", "FR"]),
+    (["DE"], ["DE"]),
+    (["UK"], ["GB"]),
+    (["gB", " uk "], ["GB"]),
+    (["GB", "FR"], ["GB", "FR"]),
+])
+def test_precise_country_filter(monkeypatch, ted, fts, country_filter, expected):
+    french = {**ted, "publication-number": "123457-2026", "buyer-country": ["FRA"]}
+    missing = {**ted, "publication-number": "123458-2026", "buyer-country": None}
+    monkeypatch.setattr(eu_ted, "fetch_notices", lambda *_: (row for row in [ted, french, missing]))
+    fetch_uk = Mock(side_effect=lambda *_: (row for row in [fts]))
+    monkeypatch.setattr(uk_fts, "fetch_notices", fetch_uk)
+    settings = main.Settings.from_input({"countries": country_filter})
+    expected_countries = expected if country_filter else [*expected, None]
+    assert [item["country"] for item in main.matching_notices(settings, NOW)] == expected_countries
+    assert fetch_uk.call_count == int("GB" in expected)
+
+
+def test_sub_category_filter_preserves_legacy_matching(monkeypatch, ted, fts):
+    battery = {**ted, "publication-number": "123457-2026", "notice-title": "Battery energy storage"}
+    general = {**ted, "publication-number": "123458-2026", "notice-title": "Electrical works",
+               "classification-cpv": ["45310000"]}
+    unrelated = {**ted, "publication-number": "123459-2026", "notice-title": "Hospital",
+                 "classification-cpv": []}
+    monkeypatch.setattr(eu_ted, "fetch_notices", lambda *_: (row for row in [ted, battery, general, unrelated]))
+    monkeypatch.setattr(uk_fts, "fetch_notices", lambda *_: (row for row in [fts]))
+
+    def results(raw):
+        return [(item["category_tag"], item["sub_category"])
+                for item in main.matching_notices(main.Settings.from_input(raw), NOW)]
+
+    expected = [("solar_bess", "Solar PV"), ("electrical_equipment", "Substation & Transformer"),
+                ("solar_bess", "BESS"), ("electrical_equipment", "Other Energy")]
+    assert results({}) == results({"countries": [], "sub_categories": []}) == expected
+    assert results({"countries": ["DE"], "sub_categories": ["BESS", "Other Energy"]}) == expected[2:]
+    assert results({"countries": ["UK"], "sub_categories": ["BESS"]}) == []
+    assert results({"category": "solar_bess", "sub_categories": ["Other Energy"]}) == []
 
 
 def fake_actor(history=None):

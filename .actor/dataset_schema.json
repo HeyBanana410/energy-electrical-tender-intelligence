@@ -130,6 +130,19 @@
           "integer",
           "null"
         ]
+      },
+      "sub_category": {
+        "title": "Technical sub-category",
+        "description": "Primary technical route inferred from the notice title, descriptions and CPV codes.",
+        "type": "string",
+        "enum": [
+          "Solar PV",
+          "BESS",
+          "Substation & Transformer",
+          "HV Cables & Grid",
+          "EV Charging",
+          "Other Energy"
+        ]
       }
     },
     "required": [
@@ -166,7 +179,8 @@
           "winning_suppliers",
           "official_url",
           "capacity_spec",
-          "days_remaining"
+          "days_remaining",
+          "sub_category"
         ]
       },
       "display": {
@@ -208,6 +222,9 @@
           },
           "days_remaining": {
             "label": "Days remaining"
+          },
+          "sub_category": {
+            "label": "Technical sub-category"
           }
         }
       }

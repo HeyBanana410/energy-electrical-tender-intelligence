@@ -33,12 +33,30 @@
     },
     "countries": {
       "title": "Buyer countries",
-      "description": "ISO 3166-1 alpha-2 buyer countries, e.g. DE, FR, ES, GB. Leave empty for all countries.",
+      "description": "ISO 3166-1 alpha-2 buyer countries, e.g. DE, FR, ES, GB. UK is accepted as an alias for GB. Leave empty for all supported countries.",
       "type": "array",
       "editor": "stringList",
       "items": {
         "type": "string",
         "pattern": "^[A-Za-z]{2}$"
+      },
+      "default": []
+    },
+    "sub_categories": {
+      "title": "Technical sub-categories",
+      "description": "Filter matching notices by their primary technical sub-category. Leave empty for all sub-categories.",
+      "type": "array",
+      "editor": "select",
+      "items": {
+        "type": "string",
+        "enum": [
+          "Solar PV",
+          "BESS",
+          "Substation & Transformer",
+          "HV Cables & Grid",
+          "EV Charging",
+          "Other Energy"
+        ]
       },
       "default": []
     },

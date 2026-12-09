@@ -10,7 +10,7 @@ from apify import Actor
 
 from .fetchers import eu_ted, uk_fts
 from .normalizer import country_code, iso_day, normalize_fts, normalize_ted
-from .taxonomy import categorize
+from .taxonomy import SUB_CATEGORIES, categorize, classify_sub_category
 
 UTC = timezone.utc
 EVENT = "matched-notice"
@@ -30,6 +30,7 @@ class Settings:
     active_only: bool = False
     deduplicate: bool = True
     max_results: int = 50
+    sub_categories: frozenset[str] = frozenset()
 
     @classmethod
     def from_input(cls, raw: dict) -> "Settings":
@@ -65,6 +66,12 @@ class Settings:
                 raise ValueError(f"Unknown alpha-2 country code: {entry}")
             countries.append(code)
         values["countries"] = frozenset(countries)
+        sub_categories = raw.get("sub_categories", [])
+        if not isinstance(sub_categories, list) or any(
+            entry not in SUB_CATEGORIES for entry in sub_categories
+        ):
+            raise ValueError("sub_categories must be an array of supported technical sub-categories")
+        values["sub_categories"] = frozenset(sub_categories)
         return cls(**values)
 
 
@@ -101,8 +108,12 @@ def matching_notices(settings: Settings, now: datetime) -> Iterator[dict]:
                 if notice.closed or (notice.deadline and notice.deadline < now):
                     continue
             tag = categorize(notice.texts, item["cpv_codes"], settings.category, settings.keywords)
-            if tag:
-                yield {**item, "category_tag": tag}
+            if not tag:
+                continue
+            sub_category = classify_sub_category(item["title"], notice.texts, item["cpv_codes"])
+            if settings.sub_categories and sub_category not in settings.sub_categories:
+                continue
+            yield {**item, "category_tag": tag, "sub_category": sub_category}
     finally:
         for records, _ in sources:
             records.close()
