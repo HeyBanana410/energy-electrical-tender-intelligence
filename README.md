@@ -1,6 +1,6 @@
 # Energy & Electrical Tender Intelligence
 
-Find **Solar PV tender leads, BESS procurement intelligence, and electrical grid equipment tenders** in one Apify dataset. This EU TED API scraper also reads the UK Find a Tender API to collect public tenders and award notices. Each result links to the official publication and includes the buyer, technical category, submission deadline, and published value when available.
+Find **electrical substation tenders**, **transformer procurement**, **EPC utility bids**, and other **public procurement notices** in one searchable Apify dataset. This EU TED API scraper also reads the UK Find a Tender API for solar PV, BESS, grid equipment, construction, and award notices.
 
 Bid teams can shortlist open opportunities by buyer country, technology, capacity, and days remaining. Suppliers and market intelligence teams can track published winners for substation, transformer, switchgear, high-voltage cable, and grid connection contracts.
 
@@ -15,7 +15,7 @@ Run `<owner>/energy-electrical-tender-intelligence` in Apify Console with this i
   "sub_categories": ["Solar PV", "BESS"],
   "notice_types": "tender",
   "published_days_back": 7,
-  "deduplicate_across_runs": true,
+  "dedupStoreName": "my-grid-tenders",
   "max_results": 50
 }
 ```
@@ -31,8 +31,9 @@ Run `<owner>/energy-electrical-tender-intelligence` in Apify Console with this i
 | `notice_types` | String | `both` | Choose `both` for tenders and awards, `tender` for open tenders, or `award` for award results. |
 | `published_days_back` | Integer | `7` | Publication lookback of 1 to 60 UTC calendar days, including the current UTC date. |
 | `active_only` | Boolean | `false` | Exclude known closed or expired tenders. Award results and tenders with no reported deadline can still appear. |
-| `deduplicate_across_runs` | Boolean | `true` | Skip previously delivered notice IDs retained in the account's named Key-Value Store. Set to `false` for replays. |
+| `deduplicate_across_runs` | Boolean | `true` | Legacy switch. Set to `false` to bypass named-store deduplication when a custom store name is supplied. |
 | `deduplicate` | Boolean | `true` | Legacy cross-run switch. Setting either deduplication switch to `false` disables cross-run history. |
+| `dedupStoreName` | String | `""` | Optional named Key-Value Store, e.g. `my-grid-tenders`. Leave blank for normal sample-producing runs. When set, later runs emit new notices or notices whose deadline/type/status changed. Limited permissions fall back to emitting all results. |
 | `max_results` | Integer | `50` | Maximum matching dataset rows, from 1 to 1,000, subject to the run's charge limit. |
 
 ## Dataset fields
@@ -56,10 +57,12 @@ Run `<owner>/energy-electrical-tender-intelligence` in Apify Console with this i
 | `capacity_spec` | String | Electrical ratings found in titles and descriptions, such as `50 MW; 200 MWh; 110 kV`. Empty when no rating is found. |
 | `days_remaining` | Integer or `null` | UTC submission date minus the UTC run date. `0` means the deadline falls on the run date. Negative values indicate past dates. |
 | `sub_category` | String | One primary technical category. The classifier checks the title, then descriptions, then CPV codes and uses `Other Energy` when no specific rule matches. |
+| `days_until_deadline` | Integer or `null` | UTC calendar days until the submission deadline; expired notices are negative. |
+| `procurement_category` | String | Keyword category: `grid_equipment`, `epc_construction`, `om_services`, or `other`. |
 
 ## Incremental delivery and billing
 
-Schedule runs under the same Apify account to reuse the named Key-Value Store. The Actor keeps up to the 50,000 most recently delivered notice IDs within a 90-day UTC retention window. The history is shared across tasks for that account. Use a single run and route its dataset downstream when multiple teams need alerts for the same notice. Separately published tenders, amendments, and awards can have different IDs and are treated as distinct notices. [Apify Key-Value Store documentation](https://docs.apify.com/platform/storage/key-value-store)
+When `dedupStoreName` is set, the Actor keeps up to 50,000 notice-state fingerprints in that named Key-Value Store. Blank leaves custom fingerprinting off so routine and Canary runs can produce sample rows. Use one shared scheduled task and route its Dataset downstream when multiple teams need the same alerts. Separately published tenders, amendments, and awards can have different IDs and are treated as distinct notices. [Apify Key-Value Store documentation](https://docs.apify.com/platform/storage/key-value-store)
 
 The Actor skips retained IDs before writing a dataset row or charging a `matched-notice` event. With per-event pricing enabled, the Actor attempts one `matched-notice` charge per newly stored result. Disabling cross-run history allows the same notice to be delivered and charged again on a later run. Each run still emits each ID at most once.
 
@@ -138,6 +141,40 @@ Use a candidate build tag for repository builds so the Store's `latest` remains 
 The workflow runs on pushes to `main` and manual dispatches. To run a six-hour smoke check, point an external scheduler at the GitHub workflow dispatch endpoint for `autonomous_ops.yml` with `{"ref":"main"}` and a token with Actions write access. GitHub serializes concurrent runs. [GitHub workflow dispatch API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
 
 Configure `APIFY_TOKEN`, `APIFY_ACTOR_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, and `GEMINI_API_KEY` as GitHub Actions secrets. Set `GEMINI_MODEL` as a repository variable to override the default. On a repairable failure, the workflow can send redacted run logs and relevant source to Gemini, run tests in a separate job, and push verified changes to an `autofix/<run-id>-<attempt>` branch for review. Telegram reports the outcome.
+
+## Sample Output
+
+Redacted illustrative tender record. It includes the deadline countdown and procurement category alongside the original notice fields.
+
+```json
+{
+  "notice_id": "TED-104821-2026",
+  "source": "TED",
+  "notice_type": "TENDER",
+  "category_tag": "electrical_equipment",
+  "title": "Transformer replacement and substation upgrade",
+  "buyer_name": "Regional Grid Authority",
+  "country": "DE",
+  "published_date": "2026-12-10",
+  "deadline_date": "2027-01-15",
+  "estimated_value": 2750000.0,
+  "currency": "EUR",
+  "cpv_codes": ["31170000", "45317200"],
+  "winning_suppliers": [],
+  "official_url": "https://ted.europa.eu/en/notice/-/detail/104821-2026",
+  "capacity_spec": "40 MVA; 110 kV",
+  "days_remaining": 36,
+  "sub_category": "Substation & Transformer",
+  "days_until_deadline": 36,
+  "procurement_category": "grid_equipment"
+}
+```
+
+## No-code scheduled monitoring
+
+1. Create a daily Actor run in **Apify Schedule** with the countries, notice types, and technical categories you need.
+2. Set a custom `dedupStoreName`, such as `my-grid-tenders`, in the scheduled task input. Later runs then emit only new notices or core deadline/status changes.
+3. Attach an Apify `ACTOR.RUN.SUCCEEDED` webhook to a Slack, Feishu, Make, or n8n webhook URL. Use the run ID to fetch its Dataset items and route the new notices to your procurement workflow.
 
 ## MCP & AI Agent Integration
 
