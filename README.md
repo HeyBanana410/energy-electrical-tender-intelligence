@@ -138,3 +138,26 @@ Use a candidate build tag for repository builds so the Store's `latest` remains 
 The workflow runs on pushes to `main` and manual dispatches. To run a six-hour smoke check, point an external scheduler at the GitHub workflow dispatch endpoint for `autonomous_ops.yml` with `{"ref":"main"}` and a token with Actions write access. GitHub serializes concurrent runs. [GitHub workflow dispatch API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
 
 Configure `APIFY_TOKEN`, `APIFY_ACTOR_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, and `GEMINI_API_KEY` as GitHub Actions secrets. Set `GEMINI_MODEL` as a repository variable to override the default. On a repairable failure, the workflow can send redacted run logs and relevant source to Gemini, run tests in a separate job, and push verified changes to an `autofix/<run-id>-<attempt>` branch for review. Telegram reports the outcome.
+
+## MCP & AI Agent Integration
+
+Install this Actor as a remote MCP server in Claude Code:
+
+```bash
+claude mcp add --transport http energy-electrical-tender-intelligence "https://mcp.apify.com?tools=lingfong/energy-electrical-tender-intelligence"
+```
+
+For other MCP clients, add this remote server configuration:
+
+```json
+{
+  "mcpServers": {
+    "energy-electrical-tender-intelligence": {
+      "type": "http",
+      "url": "https://mcp.apify.com?tools=lingfong/energy-electrical-tender-intelligence"
+    }
+  }
+}
+```
+
+This Actor runs in **Limited permissions** mode. External AI agents can call it directly without an Apify account using Apify AGI prepaid credentials (x402 USDC, MPP, or Skyfire); usage is billed automatically per event.
