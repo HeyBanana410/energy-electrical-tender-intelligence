@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from heapq import nsmallest
 from uuid import uuid4
+import hashlib
+import json
 
 from apify import Actor
 
@@ -34,6 +36,7 @@ class Settings:
     max_results: int = 50
     sub_categories: frozenset[str] = frozenset()
     deduplicate_across_runs: bool = True
+    dedupStoreName: str = ""
 
     @classmethod
     def from_input(cls, raw: dict) -> "Settings":
@@ -57,6 +60,10 @@ class Settings:
             if not isinstance(value, bool):
                 raise ValueError(f"{name} must be a boolean")
             values[name] = value
+        store_name = raw.get("dedupStoreName", "")
+        if not isinstance(store_name, str):
+            raise ValueError("dedupStoreName must be a string")
+        values["dedupStoreName"] = store_name.strip()
         for name in ("keywords", "countries"):
             value = raw.get(name, [])
             if not isinstance(value, list) or not all(isinstance(entry, str) for entry in value):
@@ -172,22 +179,30 @@ async def run(actor, settings: Settings, now: datetime) -> int:
     today = now.astimezone(UTC).date()
     recorded_on = today.isoformat()
     # Either switch can opt out, including legacy inputs with deduplicate=false.
-    persistent_history = settings.deduplicate and settings.deduplicate_across_runs
+    persistent_history = bool(settings.dedupStoreName) and settings.deduplicate and settings.deduplicate_across_runs
     # A Store Actor may run for different customer accounts. Keep histories
     # scoped to the run user even if credentials can see shared storages.
     cloud_history = persistent_history and actor.is_at_home()
     user_id = actor.configuration.user_id if cloud_history else None
-    history_name = f"{HISTORY_STORE}-{user_id}" if user_id else HISTORY_STORE
-    store = await actor.open_key_value_store(name=history_name) if persistent_history else None
-    queue = await history_queue(actor, history_name) if cloud_history else None
+    history_name = settings.dedupStoreName
+    store = None
+    if persistent_history:
+        try:
+            store = await actor.open_key_value_store(name=history_name)
+        except Exception as exc:
+            actor.log.warning("Named dedup store unavailable; emitting all results: %s", exc)
+    queue = None
     seen = set()
     if store is not None:
-        async with history_lock(queue):
+        try:
             raw = await store.get_value(HISTORY_KEY)
             history = prune_history(raw, today)
             seen.update(history)
             if raw is not None and history != raw:
                 await store.set_value(HISTORY_KEY, history)
+        except Exception as exc:
+            actor.log.warning("Named dedup store unavailable; emitting all results: %s", exc)
+            store = None
     written = 0
     matches = matching_notices(settings, now)
     try:
@@ -197,30 +212,41 @@ async def run(actor, settings: Settings, now: datetime) -> int:
             if item is None:
                 break
             notice_id = item["notice_id"]
-            if notice_id in seen:
+            fingerprint = hashlib.sha256(json.dumps([notice_id, item.get("deadline_date"), item.get("notice_type"), item.get("status")], sort_keys=True).encode()).hexdigest()
+            if fingerprint in seen:
                 continue
             if actor.get_charging_manager().compute_push_data_limit(
                 1, EVENT, is_default_dataset=True,
             ) < 1:
                 actor.log.info("Remaining charge limit reached")
                 break
-            async with history_lock(queue):
-                if store is not None:
-                    history = prune_history(await store.get_value(HISTORY_KEY), today)
-                    if notice_id in history:
-                        seen.add(notice_id)
+            history = {}
+            if store is not None:
+                try:
+                    history = await store.get_value(HISTORY_KEY) or {}
+                    if not isinstance(history, dict):
+                        history = {}
+                    if fingerprint in history:
+                        seen.add(fingerprint)
                         continue
-                await actor.push_data(item)
-                seen.add(notice_id)
-                written += 1
-                if store is not None:
-                    history[notice_id] = recorded_on
+                except Exception as exc:
+                    actor.log.warning("Could not read named dedup store; emitting results: %s", exc)
+                    store = None
+            await actor.push_data(item)
+            seen.add(fingerprint)
+            written += 1
+            if store is not None:
+                try:
+                    history[fingerprint] = recorded_on
                     trim_history(history)
                     await store.set_value(HISTORY_KEY, history)
-                try:
-                    await actor.charge(event_name=EVENT)
-                except Exception:
-                    actor.log.warning("Could not charge %s", notice_id, exc_info=True)
+                except Exception as exc:
+                    actor.log.warning("Could not write named dedup store: %s", exc)
+                    store = None
+            try:
+                await actor.charge(event_name=EVENT)
+            except Exception:
+                actor.log.warning("Could not charge %s", notice_id, exc_info=True)
     finally:
         # A cancelled caller can leave a synchronous search in its worker thread.
         if not matches.gi_running:

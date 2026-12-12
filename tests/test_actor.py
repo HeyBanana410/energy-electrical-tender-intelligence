@@ -143,6 +143,15 @@ def test_fts_tender_budget_capacity_and_utc_countdown(fts, end_date, deadline_da
     assert item["capacity_spec"] == "2.5 MW; 5 MWh; 11 kV"
     assert (item["estimated_value"], item["currency"]) == (0, "GBP")
     assert (item["deadline_date"], item["days_remaining"]) == (deadline_date, remaining)
+    assert item["days_until_deadline"] == remaining
+
+
+def test_deadline_derivative_and_procurement_category_boundaries(ted):
+    from src.normalizer import procurement_category
+    assert normalize_ted({**ted, "deadline-receipt-tender-date-lot": ["not-a-date"]}).item["days_until_deadline"] is None
+    assert procurement_category("Transformer supply", ()) == "grid_equipment"
+    assert procurement_category("Civil construction works", ()) == "epc_construction"
+    assert procurement_category("Consultancy services", ()) == "om_services"
 
 
 def test_missing_commercial_fields_in_both_sources(ted, fts):

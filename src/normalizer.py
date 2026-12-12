@@ -72,6 +72,17 @@ def days_remaining(deadline: datetime | None, today: date | None) -> int | None:
     return (deadline.astimezone(UTC).date() - today).days
 
 
+def procurement_category(title: str, texts: tuple[str, ...]) -> str:
+    corpus = " ".join((title, *texts)).casefold()
+    if any(word in corpus for word in ("transformer", "switchgear", "cable", "substation", "transformateur", "schaltanlage", "umspannwerk")):
+        return "grid_equipment"
+    if any(word in corpus for word in ("construction", "construction works", "installation", "engineering, procurement", "epc", "works")):
+        return "epc_construction"
+    if any(word in corpus for word in ("operation and maintenance", "maintenance", "repair", "inspection", "consultancy", "consulting", "services")):
+        return "om_services"
+    return "other"
+
+
 def iso_day(value: str | None) -> date | None:
     try:
         return date.fromisoformat((value or "")[:10])
@@ -167,7 +178,8 @@ def normalize_ted(row: dict, *, today: date | None = None) -> Notice | None:
     }
     texts = tuple(strings([row.get(key) for key in
                           ("notice-title", "title-proc", "title-lot", "description-proc", "description-lot")]))
-    item.update(capacity_spec=capacity_spec(texts), days_remaining=days_remaining(deadline, today))
+    item.update(capacity_spec=capacity_spec(texts), days_remaining=days_remaining(deadline, today),
+                days_until_deadline=days_remaining(deadline, today), procurement_category=procurement_category(title, texts))
     return Notice(item, texts, deadline)
 
 
@@ -256,6 +268,7 @@ def normalize_fts(row: dict, *, today: date | None = None) -> Notice | None:
     }
     texts = tuple(strings([title, *[[record.get("title"), record.get("description")]
                                   for record in records]]))
-    item.update(capacity_spec=capacity_spec(texts), days_remaining=days_remaining(deadline, today))
+    item.update(capacity_spec=capacity_spec(texts), days_remaining=days_remaining(deadline, today),
+                days_until_deadline=days_remaining(deadline, today), procurement_category=procurement_category(title, texts))
     return Notice(item, texts, deadline, tender.get("status") in
                   {"cancelled", "complete", "unsuccessful", "withdrawn", "terminated"})

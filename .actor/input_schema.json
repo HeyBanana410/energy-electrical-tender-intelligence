@@ -19,7 +19,8 @@
         "Solar PV and battery storage",
         "Transformers, switchgear, substations and HV cables"
       ],
-      "default": "all"
+      "default": "all",
+      "prefill": "all"
     },
     "keywords": {
       "title": "Additional keywords",
@@ -29,7 +30,8 @@
       "items": {
         "type": "string"
       },
-      "default": []
+      "default": [],
+      "prefill": []
     },
     "countries": {
       "title": "Buyer countries",
@@ -40,7 +42,8 @@
         "type": "string",
         "pattern": "^[A-Za-z]{2}$"
       },
-      "default": []
+      "default": [],
+      "prefill": []
     },
     "sub_categories": {
       "title": "Technical sub-categories",
@@ -75,7 +78,8 @@
         "Active tenders only",
         "Award results only"
       ],
-      "default": "both"
+      "default": "both",
+      "prefill": "both"
     },
     "published_days_back": {
       "title": "Publication lookback in days",
@@ -84,7 +88,8 @@
       "editor": "number",
       "minimum": 1,
       "maximum": 60,
-      "default": 7
+      "default": 7,
+      "prefill": 7
     },
     "active_only": {
       "title": "Exclude expired tenders",
@@ -104,6 +109,13 @@
       "type": "boolean",
       "default": true
     },
+    "dedupStoreName": {
+      "title": "Deduplication store name",
+      "description": "Optional. Enter a custom name such as \"my-power-watch\" to create and reuse a named Key-Value Store in your Apify account. Scheduled runs then emit only new records or records whose core status has changed.",
+      "type": "string",
+      "editor": "textfield",
+      "default": ""
+    },
     "max_results": {
       "title": "Maximum results",
       "description": "Maximum number of matching notices to write in one run.",
@@ -111,7 +123,8 @@
       "editor": "number",
       "minimum": 1,
       "maximum": 1000,
-      "default": 50
+      "default": 50,
+      "prefill": 50
     }
   }
 }
