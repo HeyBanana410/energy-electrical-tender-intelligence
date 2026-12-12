@@ -160,4 +160,4 @@ For other MCP clients, add this remote server configuration:
 }
 ```
 
-This Actor runs in **Limited permissions** mode. External AI agents can call it directly without an Apify account using Apify AGI prepaid credentials (x402 USDC, MPP, or Skyfire); usage is billed automatically per event.
+This Actor runs in `Limited permissions` mode. External AI agents can call it directly without an Apify account using prepaid credentials through Apify AGI (x402 USDC, MPP, or Skyfire); usage is billed automatically per event.
