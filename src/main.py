@@ -192,14 +192,21 @@ async def run(actor, settings: Settings, now: datetime) -> int:
         except Exception as exc:
             actor.log.warning("Named dedup store unavailable; emitting all results: %s", exc)
     queue = None
+    if cloud_history and store is not None:
+        try:
+            queue = await history_queue(actor, history_name)
+        except Exception as exc:
+            actor.log.warning("Could not acquire named-store history lock: %s", exc)
+            store = None
     seen = set()
     if store is not None:
         try:
-            raw = await store.get_value(HISTORY_KEY)
-            history = prune_history(raw, today)
-            seen.update(history)
-            if raw is not None and history != raw:
-                await store.set_value(HISTORY_KEY, history)
+            async with history_lock(queue):
+                raw = await store.get_value(HISTORY_KEY)
+                history = prune_history(raw, today)
+                seen.update(history)
+                if raw is not None and history != raw:
+                    await store.set_value(HISTORY_KEY, history)
         except Exception as exc:
             actor.log.warning("Named dedup store unavailable; emitting all results: %s", exc)
             store = None
@@ -221,28 +228,29 @@ async def run(actor, settings: Settings, now: datetime) -> int:
                 actor.log.info("Remaining charge limit reached")
                 break
             history = {}
-            if store is not None:
-                try:
-                    history = await store.get_value(HISTORY_KEY) or {}
-                    if not isinstance(history, dict):
-                        history = {}
-                    if fingerprint in history:
-                        seen.add(fingerprint)
-                        continue
-                except Exception as exc:
-                    actor.log.warning("Could not read named dedup store; emitting results: %s", exc)
-                    store = None
-            await actor.push_data(item)
-            seen.add(fingerprint)
-            written += 1
-            if store is not None:
-                try:
-                    history[fingerprint] = recorded_on
-                    trim_history(history)
-                    await store.set_value(HISTORY_KEY, history)
-                except Exception as exc:
-                    actor.log.warning("Could not write named dedup store: %s", exc)
-                    store = None
+            async with history_lock(queue):
+                if store is not None:
+                    try:
+                        history = await store.get_value(HISTORY_KEY) or {}
+                        if not isinstance(history, dict):
+                            history = {}
+                        if fingerprint in history:
+                            seen.add(fingerprint)
+                            continue
+                    except Exception as exc:
+                        actor.log.warning("Could not read named dedup store; emitting results: %s", exc)
+                        store = None
+                await actor.push_data(item)
+                seen.add(fingerprint)
+                written += 1
+                if store is not None:
+                    try:
+                        history[fingerprint] = recorded_on
+                        trim_history(history)
+                        await store.set_value(HISTORY_KEY, history)
+                    except Exception as exc:
+                        actor.log.warning("Could not write named dedup store: %s", exc)
+                        store = None
             try:
                 await actor.charge(event_name=EVENT)
             except Exception:

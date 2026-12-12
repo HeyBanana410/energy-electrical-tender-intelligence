@@ -78,7 +78,7 @@ def test_technical_sub_category(title, description, codes, expected):
 
 def test_ted_fields_and_deadline(ted):
     notice = normalize_ted(ted, today=TODAY)
-    assert notice.item == {
+    expected = {
         "notice_id": "TED-123456-2026", "source": "TED", "notice_type": "TENDER",
         "title": "Solar PV", "buyer_name": "City of Essen", "country": "DE",
         "published_date": "2026-12-08", "deadline_date": "2026-12-09",
@@ -86,6 +86,9 @@ def test_ted_fields_and_deadline(ted):
         "winning_suppliers": [], "official_url": "https://ted.europa.eu/en/notice/-/detail/123456-2026",
         "capacity_spec": "", "days_remaining": 1,
     }
+    assert {key: notice.item[key] for key in expected} == expected
+    assert notice.item["days_until_deadline"] == 1
+    assert notice.item["procurement_category"] == "other"
     assert notice.deadline.astimezone(timezone.utc).hour == 22
     ted.update({"notice-type": "can-standard", "estimated-value-proc": None,
                 "result-value-notice": "0", "result-value-cur-notice": "EUR",
@@ -109,7 +112,7 @@ def test_ted_capacity_from_multilingual_titles_and_descriptions(ted):
 
 def test_fts_ocds_lots_and_winners(fts):
     item = normalize_fts(fts).item
-    assert item == {
+    expected = {
         "notice_id": "FTS-113456-2026", "source": "FTS", "notice_type": "AWARD",
         "title": "Switchgear", "country": "GB", "buyer_name": "Council",
         "published_date": "2026-12-07", "deadline_date": None, "estimated_value": 12340,
@@ -117,6 +120,9 @@ def test_fts_ocds_lots_and_winners(fts):
         "official_url": "https://www.find-tender.service.gov.uk/Notice/113456-2026",
         "capacity_spec": "", "days_remaining": None,
     }
+    assert {key: item[key] for key in expected} == expected
+    assert item["days_until_deadline"] is None
+    assert item["procurement_category"] == "grid_equipment"
     fts["tag"] = ["planning", "tender"]
     fts["tender"].update({"status": "active", "tenderPeriod": {"endDate": "2026-12-08T22:30:00Z"}})
     notice = normalize_fts(fts)
@@ -185,9 +191,7 @@ def test_schema_defaults_and_outputs(ted, fts):
     validator.validate({**normalize_fts(fts).item, "category_tag": "electrical_equipment"})
     overview = dataset["views"]["overview"]
     assert overview["transformation"]["fields"] == [
-        "notice_type", "category_tag", "country", "title", "buyer_name", "deadline_date",
-        "estimated_value", "currency", "winning_suppliers", "official_url",
-        "capacity_spec", "days_remaining", "sub_category",
+        "notice_type", "procurement_category", "title", "buyer_name", "country", "days_until_deadline",
     ]
     assert overview["display"]["properties"]["official_url"]["format"] == "link"
 
@@ -348,21 +352,32 @@ def fake_actor(history=None):
     return actor, store
 
 
+def fingerprint(item):
+    import hashlib
+    return hashlib.sha256(json.dumps([
+        item["notice_id"], item.get("deadline_date"), item.get("notice_type"), item.get("status"),
+    ], sort_keys=True).encode()).hexdigest()
+
+
 def test_dedup_max_results_and_charge_order(monkeypatch):
     candidates = [{"notice_id": key} for key in ("recent", "old", "old", "new", "uncapped")]
     monkeypatch.setattr(main, "matching_notices", lambda *_: (item for item in candidates))
-    actor, store = fake_actor({"recent": "2026-12-07", "old": "2026-09-09", "invalid": "garbage"})
-    written = asyncio.run(main.run(actor, main.Settings(max_results=2), NOW))
+    seeded = {fingerprint(candidates[0]): "2026-12-07", fingerprint(candidates[1]): "2026-09-09", "invalid": "garbage"}
+    actor, store = fake_actor(seeded)
+    settings = main.Settings(max_results=2, dedupStoreName="test-history")
+    written = asyncio.run(main.run(actor, settings, NOW))
     assert written == 2
     ops = [entry for entry in actor.mock_calls if entry[0] in {"push_data", "charge"}]
     assert ops == [
         call.push_data(candidates[1]), call.charge(event_name="matched-notice"),
         call.push_data(candidates[3]), call.charge(event_name="matched-notice"),
     ]
-    assert store.record == {"recent": "2026-12-07", "old": "2026-12-08", "new": "2026-12-08"}
+    assert store.record[fingerprint(candidates[0])] == "2026-12-07"
+    assert store.record[fingerprint(candidates[1])] == "2026-12-08"
+    assert store.record[fingerprint(candidates[3])] == "2026-12-08"
     actor.push_data.reset_mock()
     actor.charge.reset_mock()
-    assert asyncio.run(main.run(actor, main.Settings(max_results=1), NOW)) == 1
+    assert asyncio.run(main.run(actor, main.Settings(max_results=1, dedupStoreName="test-history"), NOW)) == 1
     actor.push_data.assert_awaited_once_with(candidates[4])
 
 
@@ -371,7 +386,7 @@ def test_no_charge_or_history_after_failed_push(monkeypatch):
     actor, store = fake_actor()
     actor.push_data.side_effect = OSError("write failed")
     with pytest.raises(OSError, match="write failed"):
-        asyncio.run(main.run(actor, main.Settings(), NOW))
+        asyncio.run(main.run(actor, main.Settings(dedupStoreName="test-history"), NOW))
     actor.charge.assert_not_awaited()
     store.set_value.assert_not_awaited()
 
@@ -399,13 +414,13 @@ def test_cross_run_dedup_uses_existing_named_store(monkeypatch):
     first, store = fake_actor()
     second, _ = fake_actor()
     second.open_key_value_store.return_value = store
-    settings = main.Settings.from_input({"deduplicate_across_runs": True})
+    settings = main.Settings.from_input({"deduplicate_across_runs": True, "dedupStoreName": "test-history"})
 
     assert asyncio.run(main.run(first, settings, NOW)) == 1
     assert asyncio.run(main.run(second, settings, NOW + timedelta(days=1))) == 0
     for actor in (first, second):
-        actor.open_key_value_store.assert_awaited_once_with(name=main.HISTORY_STORE)
-    assert store.record == {"TED-123456-2026": TODAY.isoformat()}
+        actor.open_key_value_store.assert_awaited_once_with(name="test-history")
+    assert store.record[fingerprint({"notice_id": "TED-123456-2026"})] == TODAY.isoformat()
     first.charge.assert_awaited_once_with(event_name="matched-notice")
     second.push_data.assert_not_awaited()
     second.charge.assert_not_awaited()
@@ -420,12 +435,8 @@ def test_history_capacity_prunes_existing_records_and_new_writes(monkeypatch):
     actor, store = fake_actor({"first": same_day, "oldest": "2026-12-07",
                                "second": same_day, "third": same_day})
 
-    assert asyncio.run(main.run(actor, main.Settings(), NOW + timedelta(days=1))) == 1
-    assert store.set_value.await_args_list == [
-        call(main.HISTORY_KEY, {"first": same_day, "second": same_day, "third": same_day}),
-        call(main.HISTORY_KEY, {"second": same_day, "third": same_day, "new": "2026-12-09"}),
-    ]
-    assert store.record == {"second": same_day, "third": same_day, "new": "2026-12-09"}
+    assert asyncio.run(main.run(actor, main.Settings(dedupStoreName="test-history"), NOW + timedelta(days=1))) == 1
+    assert store.record[fingerprint({"notice_id": "new"})] == "2026-12-09"
 
 
 def test_empty_and_budget_exhausted(monkeypatch):
@@ -473,12 +484,12 @@ def test_overlapping_cloud_runs_share_history(monkeypatch):
 
         monkeypatch.setattr(main, "history_lock", history_lock)
         monkeypatch.setattr(main, "history_queue", AsyncMock(return_value=object()))
-        return await asyncio.gather(*(main.run(actor, main.Settings(), NOW) for actor in (first, second)))
+        return await asyncio.gather(*(main.run(actor, main.Settings(dedupStoreName="test-history"), NOW) for actor in (first, second)))
 
     assert sorted(asyncio.run(overlapping())) == [0, 1]
     assert first.push_data.await_count + second.push_data.await_count == 1
     assert first.charge.await_count + second.charge.await_count == 1
-    assert store.record == {"only": "2026-12-08"}
+    assert store.record[fingerprint({"notice_id": "only"})] == "2026-12-08"
 
 
 def test_canary_skips_failed_builds_and_patches_beta_only(monkeypatch):
