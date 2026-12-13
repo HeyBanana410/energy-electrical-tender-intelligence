@@ -107,7 +107,7 @@
       },
       "estimated_value": {
         "title": "Value",
-        "description": "Published procurement estimate or, when absent on an award, a reported awarded value.",
+        "description": "Legacy compatibility field for estimated_value_amount. It contains the same parsed numeric procurement estimate or award value; prefer estimated_value_amount for new integrations.",
         "type": [
           "number",
           "null"
@@ -116,7 +116,7 @@
       },
       "currency": {
         "title": "Currency",
-        "description": "ISO 4217 code attached to the reported amount.",
+        "description": "Legacy compatibility field for estimated_value_currency. It contains the same ISO 4217 currency code for the reported amount; prefer estimated_value_currency for new integrations.",
         "type": [
           "string",
           "null"
@@ -172,7 +172,7 @@
       },
       "days_remaining": {
         "title": "Days remaining",
-        "description": "Difference between the UTC deadline date and the UTC run date, if a deadline is available.",
+        "description": "Legacy compatibility alias of days_until_deadline. Both contain the same UTC calendar-day difference; prefer days_until_deadline for new integrations.",
         "type": [
           "integer",
           "null"
@@ -201,7 +201,7 @@
           "integer",
           "null"
         ],
-        "description": "UTC calendar days until tender deadline; expired deadlines are negative.",
+        "description": "Standard deadline countdown in UTC calendar days; expired deadlines are negative. Kept equal to the legacy days_remaining alias for compatibility.",
         "example": 12
       },
       "procurement_category": {
@@ -226,7 +226,7 @@
       },
       "estimated_value_amount": {
         "title": "Estimated value amount",
-        "description": "Parsed numeric procurement amount.",
+        "description": "Standard parsed numeric procurement amount. Mirrors the legacy estimated_value field for compatibility.",
         "type": [
           "number",
           "null"
@@ -235,7 +235,7 @@
       },
       "estimated_value_currency": {
         "title": "Estimated value currency",
-        "description": "ISO 4217 currency code for the parsed amount.",
+        "description": "Standard ISO 4217 currency code for the parsed amount. Mirrors the legacy currency field for compatibility.",
         "type": [
           "string",
           "null"
@@ -244,7 +244,7 @@
       },
       "estimated_value_raw": {
         "title": "Estimated value raw",
-        "description": "Original source amount representation when available.",
+        "description": "Original source amount representation when available; this preserves source formatting alongside the normalized estimated_value_amount and estimated_value_currency fields.",
         "type": [
           "string",
           "null"

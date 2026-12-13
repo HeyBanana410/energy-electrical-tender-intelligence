@@ -49,31 +49,31 @@ Run `<owner>/energy-electrical-tender-intelligence` in Apify Console with this i
 | `country` | String or `null` | ISO alpha-2 buyer country code. Find a Tender records use `GB`. |
 | `published_date` | Date string | Source publication date in `YYYY-MM-DD` format. |
 | `deadline_date` | Date string or `null` | Published submission date in `YYYY-MM-DD` format. When TED supplies multiple lot deadlines, the latest is used. |
-| `estimated_value` | Number or `null` | Published procurement estimate when available. Award notices can fall back to a reported total or a single contract or award amount. |
-| `currency` | String or `null` | Published currency code, such as `EUR` or `GBP`. Amounts stay in their reported currency. |
+| `estimated_value` | Number or `null` | Legacy compatibility alias of `estimated_value_amount`; both contain the same parsed published estimate or award amount. Prefer `estimated_value_amount` for new integrations. |
+| `currency` | String or `null` | Legacy compatibility alias of `estimated_value_currency`; both contain the same reported ISO 4217 code, such as `EUR` or `GBP`. Prefer `estimated_value_currency` for new integrations. |
 | `cpv_codes` | String array | Unique eight-digit Common Procurement Vocabulary codes. |
 | `winning_suppliers` | String array | Unique supplier names reported in award notices. Empty when unavailable or for tenders. |
 | `official_url` | String | Official publication link for verifying scope, deadlines, value, and amendments. |
 | `capacity_spec` | String | Electrical ratings found in titles and descriptions, such as `50 MW; 200 MWh; 110 kV`. Empty when no rating is found. |
-| `days_remaining` | Integer or `null` | UTC submission date minus the UTC run date. `0` means the deadline falls on the run date. Negative values indicate past dates. |
+| `days_remaining` | Integer or `null` | Legacy compatibility alias of `days_until_deadline`; both hold the same UTC calendar-day difference, with negative values for past dates. Prefer `days_until_deadline` for new integrations. |
 | `sub_category` | String | One primary technical category. The classifier checks the title, then descriptions, then CPV codes and uses `Other Energy` when no specific rule matches. |
-| `days_until_deadline` | Integer or `null` | UTC calendar days until the submission deadline; expired notices are negative. |
+| `days_until_deadline` | Integer or `null` | Standard UTC calendar-day countdown to the submission deadline; expired notices are negative. It remains equal to the legacy `days_remaining` field for compatibility. |
 | `urgency_level` | String | `closed` for past deadlines, `closing_soon` for 0–7 days, `open` for more than 7 days, `unknown` without a deadline. |
-| `estimated_value_amount` | Float or `null` | Parsed numeric procurement value. |
-| `estimated_value_currency` | String or `null` | ISO currency code for the parsed value. |
-| `estimated_value_raw` | String or `null` | Original source amount representation when available. |
+| `estimated_value_amount` | Float or `null` | Standard normalized numeric procurement value; mirrors legacy `estimated_value` for compatibility. |
+| `estimated_value_currency` | String or `null` | Standard ISO currency code for the parsed value; mirrors legacy `currency` for compatibility. |
+| `estimated_value_raw` | String or `null` | Original source amount text when available, preserved beside the normalized amount and currency. |
 | `cross_run_dedup_applied` | Boolean | Whether persistent cross-run history was active when this row was emitted. |
 | `procurement_category` | String | Keyword category: `grid_equipment`, `epc_construction`, `om_services`, or `other`. |
 
 ## Incremental delivery and billing
 
-When `dedupStoreName` is set and both deduplication switches are true, the Actor keeps up to 50,000 notice-state fingerprints in that named Key-Value Store. Within-run duplicate notice IDs are always removed. Only a matched notice that passes cross-run deduplication is written and charged as a `matched-notice` event. A previously recorded notice is neither emitted nor charged again. If named-store access or history operations fail, the Actor degrades to emitting matching rows; those rows can be charged again and `cross_run_dedup_applied` is `false`. Blank `dedupStoreName` disables persistent history.
+When `dedupStoreName` is set and both deduplication switches are true, the Actor keeps up to 50,000 notice-state fingerprints in that named Key-Value Store. The Actor applies within-run deduplication by `notice_id`. When retained named-store history is available, previously fingerprinted notice states are skipped on later runs. If named-store access or history operations fail, the Actor degrades to emitting matching rows; those rows can be charged again and `cross_run_dedup_applied` is `false`. Blank `dedupStoreName` disables persistent history.
 
-The Actor skips retained IDs before writing a dataset row or charging a `matched-notice` event. With per-event pricing enabled, the Actor attempts one `matched-notice` charge per newly stored result. For daily incremental monitoring with a populated named store, a typical run often adds only 2–10 matching notices. At the configured event rate, the Apify free account’s $5 monthly usage credit is generally enough for routine daily checks across the month; actual spend depends on new matched notices and the Store’s current event price. Disabling cross-run history allows the same notice to be delivered and charged again on a later run. Each run still emits each ID at most once.
+The Actor checks retained fingerprints before writing a dataset row or attempting a `matched-notice` charge. With per-event pricing enabled, it attempts one charge per newly stored result. For daily incremental monitoring with a populated named store, a typical run often adds only 2–10 matching notices. At the configured event rate, the Apify free account’s $5 monthly usage credit is generally enough for routine daily checks across the month; actual spend depends on new matched notices and the Store’s current event price. Disabling cross-run history allows a notice to be emitted and charged again on a later run. An in-memory set also suppresses repeated `notice_id` values within a run.
 
 With persistent history available, a separate `charge_states.json` ledger stores one entry per `notice_id`. Before charging, the Actor persists `charged: false` with a `charging` status and checks for an existing `charged: true`; after `Actor.charge()` succeeds, it immediately persists `charged: true`. A prior `charging` or `charge_unknown` entry is treated as uncertain and is not charged again. When the named store is unavailable, the Actor emits and attempts billing without this persistent ledger.
 
-Dataset writes, history writes, ledger writes, and charges are separate Apify operations; there is no atomic transaction spanning them. A crash after persisting charge intent but before the charge can leave an event uncharged, while a charge exception or a failed final ledger write leaves its outcome uncertain. The ledger favors avoiding a duplicate charge when that outcome cannot be proven. A failed dataset push rolls back its fingerprint when possible. Deduplicate downstream on `notice_id` and retain run IDs for replay.
+Dataset writes, history writes, ledger writes, and charges are separate Apify operations; there is no atomic transaction spanning them. A crash after persisting charge intent but before the charge can leave an event uncharged, while a charge exception or a failed final ledger write leaves its outcome uncertain. The ledger records charge intent and treats unresolved states conservatively to reduce repeat-charge risk. A failed dataset push rolls back its fingerprint when possible. Deduplicate downstream on `notice_id` and retain run IDs for replay.
 
 ## Automation & Webhook Integration
 

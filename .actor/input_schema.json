@@ -105,7 +105,7 @@
     },
     "deduplicate_across_runs": {
       "title": "Deduplicate across runs",
-      "description": "Persistent cross-run notice history is used only with a non-empty dedupStoreName and when both deduplicate and this switch are true. Within-run notice_id deduplication always applies.",
+      "description": "Persistent cross-run notice history is used only with a non-empty dedupStoreName and when both deduplicate and this switch are true. The Actor also applies within-run deduplication by notice_id.",
       "type": "boolean",
       "default": true
     },
