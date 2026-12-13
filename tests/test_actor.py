@@ -89,6 +89,10 @@ def test_ted_fields_and_deadline(ted):
     assert {key: notice.item[key] for key in expected} == expected
     assert notice.item["days_until_deadline"] == 1
     assert notice.item["procurement_category"] == "other"
+    assert notice.item["estimated_value_amount"] == 125000.50
+    assert notice.item["estimated_value_currency"] == "EUR"
+    assert notice.item["estimated_value_raw"] == "125000.50"
+    assert notice.item["urgency_level"] == "closing_soon"
     assert notice.deadline.astimezone(timezone.utc).hour == 22
     ted.update({"notice-type": "can-standard", "estimated-value-proc": None,
                 "result-value-notice": "0", "result-value-cur-notice": "EUR",
@@ -335,19 +339,22 @@ def fake_actor(history=None):
     store.set_value = AsyncMock()
 
     async def get_value(key):
-        assert key == main.HISTORY_KEY
-        return getattr(store, "record")
+        return store.charge_states if key == "charge_states.json" else store.record
 
     async def set_value(key, value):
-        assert key == main.HISTORY_KEY
-        store.record = value.copy()
+        if key == "charge_states.json":
+            store.charge_states = value.copy()
+        else:
+            store.record = value.copy()
 
     store.record = history
+    store.charge_states = {}
     store.get_value.side_effect = get_value
     store.set_value.side_effect = set_value
     actor.open_key_value_store = AsyncMock(return_value=store)
     actor.push_data = AsyncMock()
     actor.charge = AsyncMock()
+    actor.set_status_message = AsyncMock()
     actor.get_charging_manager.return_value.compute_push_data_limit.return_value = 1
     return actor, store
 
@@ -388,7 +395,27 @@ def test_no_charge_or_history_after_failed_push(monkeypatch):
     with pytest.raises(OSError, match="write failed"):
         asyncio.run(main.run(actor, main.Settings(dedupStoreName="test-history"), NOW))
     actor.charge.assert_not_awaited()
-    store.set_value.assert_not_awaited()
+    assert store.record == {}
+
+
+def test_same_notice_id_only_emitted_and_charged_once(monkeypatch):
+    items = [{"notice_id": "same", "status": "open"}, {"notice_id": "same", "status": "changed"}]
+    monkeypatch.setattr(main, "matching_notices", lambda *_: (item for item in items))
+    actor, _ = fake_actor()
+    assert asyncio.run(main.run(actor, main.Settings(), NOW)) == 1
+    actor.push_data.assert_awaited_once()
+    actor.charge.assert_awaited_once_with(event_name="matched-notice")
+    assert actor.push_data.await_args.args[0]["cross_run_dedup_applied"] is False
+
+
+def test_limited_permissions_status_and_output_flag(monkeypatch):
+    monkeypatch.setattr(main, "matching_notices", lambda *_: (item for item in [{"notice_id": "one"}]))
+    actor, _ = fake_actor()
+    actor.open_key_value_store.side_effect = PermissionError("limited permissions")
+    settings = main.Settings(dedupStoreName="history")
+    assert asyncio.run(main.run(actor, settings, NOW)) == 1
+    actor.set_status_message.assert_awaited_once()
+    assert actor.push_data.await_args.args[0]["cross_run_dedup_applied"] is False
 
 
 @pytest.mark.parametrize("input_overrides", [

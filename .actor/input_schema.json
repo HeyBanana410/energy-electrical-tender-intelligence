@@ -105,13 +105,13 @@
     },
     "deduplicate_across_runs": {
       "title": "Deduplicate across runs",
-      "description": "Use a named Apify Key-Value Store to keep up to 50,000 previously delivered notice IDs from the last 90 days. Within-run deduplication is always enabled.",
+      "description": "Use persistent cross-run history only when dedupStoreName is non-empty. Within-run notice_id deduplication is always enabled.",
       "type": "boolean",
       "default": true
     },
     "dedupStoreName": {
       "title": "Deduplication store name",
-      "description": "Optional. Enter a custom name such as \"my-power-watch\" to create and reuse a named Key-Value Store in your Apify account. Scheduled runs then emit only new records or records whose core status has changed.",
+      "description": "Optional named Apify Key-Value Store. Cross-run persistent history deduplication is enabled only when this value is non-empty and deduplicate_across_runs is true.",
       "type": "string",
       "editor": "textfield",
       "default": ""

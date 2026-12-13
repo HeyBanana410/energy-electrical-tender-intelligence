@@ -208,6 +208,54 @@
         "type": "string",
         "description": "Keyword classification of the procurement scope.",
         "example": "grid_equipment"
+      },
+      "urgency_level": {
+        "title": "Urgency level",
+        "description": "Deadline urgency: closed for past deadlines, closing_soon for deadlines within 7 days, open otherwise, unknown when no deadline is available.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "open",
+          "closing_soon",
+          "closed",
+          "unknown"
+        ],
+        "example": "open"
+      },
+      "estimated_value_amount": {
+        "title": "Estimated value amount",
+        "description": "Parsed numeric procurement amount.",
+        "type": [
+          "number",
+          "null"
+        ],
+        "example": 1234.5
+      },
+      "estimated_value_currency": {
+        "title": "Estimated value currency",
+        "description": "ISO 4217 currency code for the parsed amount.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "example": "EUR"
+      },
+      "estimated_value_raw": {
+        "title": "Estimated value raw",
+        "description": "Original source amount representation when available.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "example": "1,234.50"
+      },
+      "cross_run_dedup_applied": {
+        "title": "Cross-run deduplication applied",
+        "description": "True when named persistent history was active for this emitted record.",
+        "type": "boolean",
+        "example": true
       }
     }
   },
@@ -278,6 +326,21 @@
           "days_until_deadline": {
             "label": "Days Until Deadline",
             "format": "number"
+          },
+          "urgency_level": {
+            "label": "Urgency level"
+          },
+          "estimated_value_amount": {
+            "label": "Estimated value amount"
+          },
+          "estimated_value_currency": {
+            "label": "Estimated value currency"
+          },
+          "estimated_value_raw": {
+            "label": "Estimated value raw"
+          },
+          "cross_run_dedup_applied": {
+            "label": "Cross-run deduplication applied"
           }
         }
       },

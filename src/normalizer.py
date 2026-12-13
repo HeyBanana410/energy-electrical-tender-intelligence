@@ -162,17 +162,21 @@ def normalize_ted(row: dict, *, today: date | None = None) -> Notice | None:
         return None
     deadline = ted_deadline(row) if stage == "TENDER" else None
     value, currency = paired_value(row.get("estimated-value-proc"), row.get("estimated-value-cur-proc"))
+    value_raw = first(row.get("estimated-value-proc"))
     if value is None and stage == "AWARD":
         value, currency = paired_value(row.get("result-value-notice"), row.get("result-value-cur-notice"))
+        value_raw = first(row.get("result-value-notice"))
     if value is None:
         value, currency = paired_value(row.get("total-value"), row.get("total-value-cur"))
+        value_raw = first(row.get("total-value"))
     codes = sorted({code for value in strings(row.get("classification-cpv")) if (code := cpv_code(value))})
     item = {
         "notice_id": f"TED-{number}", "source": "TED", "notice_type": stage,
         "title": title, "buyer_name": first(row.get("buyer-name")),
         "country": country_code(row.get("buyer-country")), "published_date": published.isoformat(),
         "deadline_date": deadline.date().isoformat() if deadline else None,
-        "estimated_value": value, "currency": currency, "cpv_codes": codes,
+        "estimated_value": value, "currency": currency, "estimated_value_amount": value,
+        "estimated_value_currency": currency, "estimated_value_raw": value_raw, "cpv_codes": codes,
         "winning_suppliers": unique_strings(row.get("winner-name")) if stage == "AWARD" else [],
         "official_url": f"https://ted.europa.eu/en/notice/-/detail/{number}",
     }
@@ -180,6 +184,7 @@ def normalize_ted(row: dict, *, today: date | None = None) -> Notice | None:
                           ("notice-title", "title-proc", "title-lot", "description-proc", "description-lot")]))
     item.update(capacity_spec=capacity_spec(texts), days_remaining=days_remaining(deadline, today),
                 days_until_deadline=days_remaining(deadline, today), procurement_category=procurement_category(title, texts))
+    item["urgency_level"] = _urgency(item["days_remaining"], deadline is not None)
     return Notice(item, texts, deadline)
 
 
@@ -200,6 +205,16 @@ def fts_value(value: dict | None) -> tuple[float | None, str | None]:
     if amount is None:
         amount = value.get("amountGross")
     return paired_value(amount, value.get("currency"))
+
+
+def _urgency(remaining: int | None, has_deadline: bool) -> str:
+    if not has_deadline or remaining is None:
+        return "unknown"
+    if remaining < 0:
+        return "closed"
+    if remaining <= 7:
+        return "closing_soon"
+    return "open"
 
 
 def normalize_fts(row: dict, *, today: date | None = None) -> Notice | None:
@@ -244,6 +259,7 @@ def normalize_fts(row: dict, *, today: date | None = None) -> Notice | None:
         records.extend(record.get("items") or [])
         records.append(record)
     value, currency = fts_value(tender.get("value"))
+    value_raw = first((tender.get("value") or {}).get("amount"), (tender.get("value") or {}).get("amountGross"))
     if value is None and stage == "AWARD":
         # A single reported value can be used as a fallback. Lot and contract
         # totals can overlap, so never sum them or combine different currencies.
@@ -251,6 +267,8 @@ def normalize_fts(row: dict, *, today: date | None = None) -> Notice | None:
             if len(entries) == 1:
                 value, currency = fts_value(entries[0].get("value"))
                 if value is not None:
+                    source_value = entries[0].get("value") or {}
+                    value_raw = first(source_value.get("amount"), source_value.get("amountGross"))
                     break
     names = unique_strings([
         first(supplier.get("name"), parties.get(supplier.get("id"), {}).get("name"))
@@ -263,12 +281,14 @@ def normalize_fts(row: dict, *, today: date | None = None) -> Notice | None:
         "title": title, "buyer_name": buyer_name, "country": "GB",
         "published_date": published.isoformat(),
         "deadline_date": deadline.date().isoformat() if deadline else None,
-        "estimated_value": value, "currency": currency, "cpv_codes": fts_cpv(records),
+        "estimated_value": value, "currency": currency, "estimated_value_amount": value,
+        "estimated_value_currency": currency, "estimated_value_raw": value_raw, "cpv_codes": fts_cpv(records),
         "winning_suppliers": names, "official_url": url,
     }
     texts = tuple(strings([title, *[[record.get("title"), record.get("description")]
                                   for record in records]]))
     item.update(capacity_spec=capacity_spec(texts), days_remaining=days_remaining(deadline, today),
                 days_until_deadline=days_remaining(deadline, today), procurement_category=procurement_category(title, texts))
+    item["urgency_level"] = "closed" if tender.get("status") in {"cancelled", "complete", "unsuccessful", "withdrawn", "terminated"} else _urgency(item["days_remaining"], deadline is not None)
     return Notice(item, texts, deadline, tender.get("status") in
                   {"cancelled", "complete", "unsuccessful", "withdrawn", "terminated"})

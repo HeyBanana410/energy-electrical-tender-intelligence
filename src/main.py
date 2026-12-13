@@ -186,17 +186,21 @@ async def run(actor, settings: Settings, now: datetime) -> int:
     user_id = actor.configuration.user_id if cloud_history else None
     history_name = settings.dedupStoreName
     store = None
+    cross_run_dedup_applied = False
+    dedup_failure = None
     if persistent_history:
         try:
             store = await actor.open_key_value_store(name=history_name)
         except Exception as exc:
             actor.log.warning("Named dedup store unavailable; emitting all results: %s", exc)
+            dedup_failure = str(exc)
     queue = None
     if cloud_history and store is not None:
         try:
             queue = await history_queue(actor, history_name)
         except Exception as exc:
             actor.log.warning("Could not acquire named-store history lock: %s", exc)
+            dedup_failure = str(exc)
             store = None
     seen = set()
     if store is not None:
@@ -209,8 +213,13 @@ async def run(actor, settings: Settings, now: datetime) -> int:
                     await store.set_value(HISTORY_KEY, history)
         except Exception as exc:
             actor.log.warning("Named dedup store unavailable; emitting all results: %s", exc)
+            dedup_failure = str(exc)
             store = None
+    cross_run_dedup_applied = store is not None
+    if persistent_history and not cross_run_dedup_applied:
+        await actor.set_status_message(f"Cross-run deduplication unavailable; emitting all results. Reason: {dedup_failure or 'named store read failed'}")
     written = 0
+    seen_notice_ids = set()
     matches = matching_notices(settings, now)
     try:
         while written < settings.max_results:
@@ -219,8 +228,11 @@ async def run(actor, settings: Settings, now: datetime) -> int:
             if item is None:
                 break
             notice_id = item["notice_id"]
+            if notice_id in seen_notice_ids:
+                continue
             fingerprint = hashlib.sha256(json.dumps([notice_id, item.get("deadline_date"), item.get("notice_type"), item.get("status")], sort_keys=True).encode()).hexdigest()
             if fingerprint in seen:
+                seen_notice_ids.add(notice_id)
                 continue
             if actor.get_charging_manager().compute_push_data_limit(
                 1, EVENT, is_default_dataset=True,
@@ -229,6 +241,7 @@ async def run(actor, settings: Settings, now: datetime) -> int:
                 break
             history = {}
             async with history_lock(queue):
+                charge_states = None
                 if store is not None:
                     try:
                         history = await store.get_value(HISTORY_KEY) or {}
@@ -236,13 +249,13 @@ async def run(actor, settings: Settings, now: datetime) -> int:
                             history = {}
                         if fingerprint in history:
                             seen.add(fingerprint)
+                            seen_notice_ids.add(notice_id)
                             continue
                     except Exception as exc:
                         actor.log.warning("Could not read named dedup store; emitting results: %s", exc)
+                        await actor.set_status_message(f"Cross-run deduplication unavailable; emitting all results. Reason: {exc}")
+                        cross_run_dedup_applied = False
                         store = None
-                await actor.push_data(item)
-                seen.add(fingerprint)
-                written += 1
                 if store is not None:
                     try:
                         history[fingerprint] = recorded_on
@@ -250,9 +263,39 @@ async def run(actor, settings: Settings, now: datetime) -> int:
                         await store.set_value(HISTORY_KEY, history)
                     except Exception as exc:
                         actor.log.warning("Could not write named dedup store: %s", exc)
+                        await actor.set_status_message(f"Cross-run deduplication history save failed; emitting without persistent deduplication. Reason: {exc}")
+                        cross_run_dedup_applied = False
                         store = None
+                item["cross_run_dedup_applied"] = cross_run_dedup_applied
+                try:
+                    await actor.push_data(item)
+                except Exception:
+                    if store is not None:
+                        try:
+                            history.pop(fingerprint, None)
+                            await store.set_value(HISTORY_KEY, history)
+                        except Exception as rollback_exc:
+                            actor.log.warning("Could not roll back un-emitted dedup history: %s", rollback_exc)
+                    raise
+                seen.add(fingerprint)
+                seen_notice_ids.add(notice_id)
+                written += 1
+                if store is not None:
+                    try:
+                        charge_states = await store.get_value("charge_states.json") or {}
+                        charge_states[notice_id] = {"fingerprint": fingerprint, "status": "pending"}
+                        await store.set_value("charge_states.json", charge_states)
+                    except Exception as exc:
+                        actor.log.warning("Could not record pending charge state for %s: %s", notice_id, exc)
+                        charge_states = None
             try:
                 await actor.charge(event_name=EVENT)
+                if store is not None and charge_states is not None:
+                    charge_states[notice_id]["status"] = "charged"
+                    try:
+                        await store.set_value("charge_states.json", charge_states)
+                    except Exception as exc:
+                        actor.log.warning("Could not persist charged state for %s: %s", notice_id, exc)
             except Exception:
                 actor.log.warning("Could not charge %s", notice_id, exc_info=True)
     finally:

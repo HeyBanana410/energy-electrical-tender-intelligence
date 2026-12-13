@@ -31,9 +31,9 @@ Run `<owner>/energy-electrical-tender-intelligence` in Apify Console with this i
 | `notice_types` | String | `both` | Choose `both` for tenders and awards, `tender` for open tenders, or `award` for award results. |
 | `published_days_back` | Integer | `7` | Publication lookback of 1 to 60 UTC calendar days, including the current UTC date. |
 | `active_only` | Boolean | `false` | Exclude known closed or expired tenders. Award results and tenders with no reported deadline can still appear. |
-| `deduplicate_across_runs` | Boolean | `true` | Legacy switch. Set to `false` to bypass named-store deduplication when a custom store name is supplied. |
+| `deduplicate_across_runs` | Boolean | `true` | Enables persistent cross-run history only when `dedupStoreName` is non-empty. |
 | `deduplicate` | Boolean | `true` | Legacy cross-run switch. Setting either deduplication switch to `false` disables cross-run history. |
-| `dedupStoreName` | String | `""` | Optional named Key-Value Store, e.g. `my-grid-tenders`. Leave blank for normal sample-producing runs. When set, later runs emit new notices or notices whose deadline/type/status changed. Limited permissions fall back to emitting all results. |
+| `dedupStoreName` | String | `""` | Optional named Key-Value Store, e.g. `my-grid-tenders`. Persistent cross-run history is enabled only when this value is non-empty and `deduplicate_across_runs` is true. Limited permissions emit a status message and set `cross_run_dedup_applied` to `false`. |
 | `max_results` | Integer | `50` | Maximum matching dataset rows, from 1 to 1,000, subject to the run's charge limit. |
 
 ## Dataset fields
@@ -58,6 +58,11 @@ Run `<owner>/energy-electrical-tender-intelligence` in Apify Console with this i
 | `days_remaining` | Integer or `null` | UTC submission date minus the UTC run date. `0` means the deadline falls on the run date. Negative values indicate past dates. |
 | `sub_category` | String | One primary technical category. The classifier checks the title, then descriptions, then CPV codes and uses `Other Energy` when no specific rule matches. |
 | `days_until_deadline` | Integer or `null` | UTC calendar days until the submission deadline; expired notices are negative. |
+| `urgency_level` | String | `closed` for past deadlines, `closing_soon` for 0–7 days, `open` for more than 7 days, `unknown` without a deadline. |
+| `estimated_value_amount` | Float or `null` | Parsed numeric procurement value. |
+| `estimated_value_currency` | String or `null` | ISO currency code for the parsed value. |
+| `estimated_value_raw` | String or `null` | Original source amount representation when available. |
+| `cross_run_dedup_applied` | Boolean | Whether persistent cross-run history was active when this row was emitted. |
 | `procurement_category` | String | Keyword category: `grid_equipment`, `epc_construction`, `om_services`, or `other`. |
 
 ## Incremental delivery and billing
@@ -66,7 +71,7 @@ When `dedupStoreName` is set, the Actor keeps up to 50,000 notice-state fingerpr
 
 The Actor skips retained IDs before writing a dataset row or charging a `matched-notice` event. With per-event pricing enabled, the Actor attempts one `matched-notice` charge per newly stored result. Disabling cross-run history allows the same notice to be delivered and charged again on a later run. Each run still emits each ID at most once.
 
-Dataset writes, history writes, and charges are separate Apify operations. An interruption after the dataset accepts a row and before its history is saved can lead to redelivery. For webhook and notification retries, deduplicate downstream on `notice_id` and retain the run ID so you can replay a failed delivery from the same dataset.
+Dataset writes, history writes, and charges are separate Apify operations. The Actor stores the fingerprint and a pending/charged billing state in history to reduce duplicate charges on restart, but Apify does not provide an atomic transaction across dataset, history, and billing. A crash between these operations can still cause redelivery or leave a charge outcome uncertain. History is persisted before dataset delivery and rolled back on a reported push failure; a process crash can still occur in that interval. Deduplicate downstream on `notice_id` and retain the run ID for replay.
 
 ## Automation & Webhook Integration
 
