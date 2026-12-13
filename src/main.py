@@ -283,20 +283,54 @@ async def run(actor, settings: Settings, now: datetime) -> int:
                 if store is not None:
                     try:
                         charge_states = await store.get_value("charge_states.json") or {}
-                        charge_states[notice_id] = {"fingerprint": fingerprint, "status": "pending"}
+                        if not isinstance(charge_states, dict):
+                            charge_states = {}
+                        state = charge_states.get(notice_id)
+                        if not isinstance(state, dict):
+                            state = {}
+                        # A persisted in-flight state means the previous run may
+                        # have reached Apify billing before it was interrupted.
+                        # Treat it as uncertain and never send the charge twice.
+                        if state.get("charged") is True or state.get("status") == "charged":
+                            if state.get("charged") is not True:
+                                # Migrate ledger entries written by the prior
+                                # status-only format without recharging them.
+                                state["charged"] = True
+                                charge_states[notice_id] = state
+                                await store.set_value("charge_states.json", charge_states)
+                            actor.log.info("Skipping repeat charge for %s (already charged)", notice_id)
+                            continue
+                        if state.get("status") in {"pending", "charging", "charge_unknown"}:
+                            actor.log.info("Skipping repeat charge for %s (%s)", notice_id, state.get("status"))
+                            continue
+                        charge_states.pop(notice_id, None)
+                        charge_states[notice_id] = {
+                            "fingerprint": fingerprint, "charged": False, "status": "charging",
+                        }
+                        while len(charge_states) > HISTORY_CAPACITY:
+                            charge_states.pop(next(iter(charge_states)))
+                        # Persist the intent before calling the billing service,
+                        # so an interrupted run cannot blindly retry the charge.
                         await store.set_value("charge_states.json", charge_states)
                     except Exception as exc:
-                        actor.log.warning("Could not record pending charge state for %s: %s", notice_id, exc)
-                        charge_states = None
+                        actor.log.warning("Could not persist charge intent for %s; skipping charge: %s", notice_id, exc)
+                        continue
             try:
                 await actor.charge(event_name=EVENT)
-                if store is not None and charge_states is not None:
+                if store is not None:
+                    charge_states[notice_id]["charged"] = True
                     charge_states[notice_id]["status"] = "charged"
                     try:
                         await store.set_value("charge_states.json", charge_states)
                     except Exception as exc:
                         actor.log.warning("Could not persist charged state for %s: %s", notice_id, exc)
             except Exception:
+                if store is not None:
+                    charge_states[notice_id]["status"] = "charge_unknown"
+                    try:
+                        await store.set_value("charge_states.json", charge_states)
+                    except Exception as exc:
+                        actor.log.warning("Could not persist uncertain charge state for %s: %s", notice_id, exc)
                 actor.log.warning("Could not charge %s", notice_id, exc_info=True)
     finally:
         # A cancelled caller can leave a synchronous search in its worker thread.

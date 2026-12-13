@@ -1,6 +1,6 @@
-# EU & UK Energy and Electrical Tender Intelligence
+# Continuously Updated Tender & Award Intelligence
 
-An energy and electrical engineering procurement intelligence monitor for **EPC contractors, power equipment suppliers, and bid teams**. It automatically extracts structured tender and award opportunities from **EU TED** and **UK Find a Tender (FTS)**, then calculates deadline urgency and procurement classifications. Coverage is limited to those two official portals and is not global. Official publication cadence and feed processing create normal update delays; this is not millisecond real-time monitoring.
+An energy and electrical engineering procurement intelligence monitor for **EPC contractors, power equipment suppliers, and bid teams**. It automatically extracts structured tender and award opportunities from **EU TED** and **UK Find a Tender (FTS)**, then calculates deadline urgency and procurement classifications. Coverage is limited to those two official portals and is not global. This service stays updated as the official portals publish and expose notices; normal publication and processing delays apply.
 
 Use it to track solar PV, BESS, transformers, switchgear, substations, high-voltage cables, and grid projects by buyer country, technical category, and deadline.
 
@@ -71,7 +71,9 @@ When `dedupStoreName` is set and both deduplication switches are true, the Actor
 
 The Actor skips retained IDs before writing a dataset row or charging a `matched-notice` event. With per-event pricing enabled, the Actor attempts one `matched-notice` charge per newly stored result. For daily incremental monitoring with a populated named store, a typical run often adds only 2–10 matching notices. At the configured event rate, the Apify free account’s $5 monthly usage credit is generally enough for routine daily checks across the month; actual spend depends on new matched notices and the Store’s current event price. Disabling cross-run history allows the same notice to be delivered and charged again on a later run. Each run still emits each ID at most once.
 
-Dataset writes, history writes, and charges are separate Apify operations. The Actor stores the fingerprint and a pending/charged billing state in history to reduce duplicate charges on restart, but Apify does not provide an atomic transaction across dataset, history, and billing. A crash between these operations can still cause redelivery or leave a charge outcome uncertain. History is persisted before dataset delivery and rolled back on a reported push failure; a process crash can still occur in that interval. Deduplicate downstream on `notice_id` and retain the run ID for replay.
+With persistent history available, a separate `charge_states.json` ledger stores one entry per `notice_id`. Before charging, the Actor persists `charged: false` with a `charging` status and checks for an existing `charged: true`; after `Actor.charge()` succeeds, it immediately persists `charged: true`. A prior `charging` or `charge_unknown` entry is treated as uncertain and is not charged again. When the named store is unavailable, the Actor emits and attempts billing without this persistent ledger.
+
+Dataset writes, history writes, ledger writes, and charges are separate Apify operations; there is no atomic transaction spanning them. A crash after persisting charge intent but before the charge can leave an event uncharged, while a charge exception or a failed final ledger write leaves its outcome uncertain. The ledger favors avoiding a duplicate charge when that outcome cannot be proven. A failed dataset push rolls back its fingerprint when possible. Deduplicate downstream on `notice_id` and retain run IDs for replay.
 
 ## Automation & Webhook Integration
 

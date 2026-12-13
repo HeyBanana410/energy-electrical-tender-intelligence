@@ -408,6 +408,22 @@ def test_same_notice_id_only_emitted_and_charged_once(monkeypatch):
     assert actor.push_data.await_args.args[0]["cross_run_dedup_applied"] is False
 
 
+def test_persistent_charge_ledger_skips_changed_notice_id_after_success(monkeypatch):
+    items = [{"notice_id": "TED-123456-2026", "status": "open"}]
+    monkeypatch.setattr(main, "matching_notices", lambda *_: (item for item in items))
+    actor, store = fake_actor()
+    settings = main.Settings(dedupStoreName="test-history")
+
+    assert asyncio.run(main.run(actor, settings, NOW)) == 1
+    assert store.charge_states[items[0]["notice_id"]]["charged"] is True
+    actor.charge.assert_awaited_once_with(event_name="matched-notice")
+
+    items[:] = [{"notice_id": "TED-123456-2026", "status": "amended"}]
+    assert asyncio.run(main.run(actor, settings, NOW)) == 1
+    assert actor.push_data.await_count == 2
+    actor.charge.assert_awaited_once_with(event_name="matched-notice")
+
+
 def test_limited_permissions_status_and_output_flag(monkeypatch):
     monkeypatch.setattr(main, "matching_notices", lambda *_: (item for item in [{"notice_id": "one"}]))
     actor, _ = fake_actor()

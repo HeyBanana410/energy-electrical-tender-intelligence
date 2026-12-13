@@ -1,8 +1,8 @@
 {
   "actorSpecification": 1,
   "name": "energy-electrical-tender-intelligence",
-  "title": "EU & UK Energy and Electrical Tender Intelligence",
-  "description": "Monitor official EU TED and UK Find a Tender (FTS) procurement notices and awards for EPC teams, electrical equipment suppliers, and bid teams. Extract structured solar PV, BESS, transformer, switchgear, substation, HV cable, and grid opportunities with deadline urgency and procurement classifications. Coverage is limited to these portals; publication and update timing follows the official feeds, so results are not real-time.",
+  "title": "Continuously Updated Tender & Award Intelligence",
+  "description": "Continuously updated energy and electrical tender and award monitoring for EPC teams, equipment suppliers, and bid teams. Extract structured opportunities from EU TED and UK Find a Tender (FTS), with deadline urgency and procurement classifications. Feed publication timing can cause normal update delays.",
   "version": "0.1",
   "input": "./input_schema.json",
   "output": "./output_schema.json",

@@ -1,4 +1,5 @@
 apify>=3.4,<4
+apify-client>=2.5,<3
 requests>=2.32.4,<3
 pycountry>=24.6.1,<27
 pytest>=8.4,<10
