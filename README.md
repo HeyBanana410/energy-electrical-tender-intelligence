@@ -1,8 +1,8 @@
-# Energy & Electrical Tender Intelligence
+# EU & UK Energy and Electrical Tender Intelligence
 
-Find **electrical substation tenders**, **transformer procurement**, **EPC utility bids**, and other **public procurement notices** in one searchable Apify dataset. This EU TED API scraper also reads the UK Find a Tender API for solar PV, BESS, grid equipment, construction, and award notices.
+An energy and electrical engineering procurement intelligence monitor for **EPC contractors, power equipment suppliers, and bid teams**. It automatically extracts structured tender and award opportunities from **EU TED** and **UK Find a Tender (FTS)**, then calculates deadline urgency and procurement classifications. Coverage is limited to those two official portals and is not global. Official publication cadence and feed processing create normal update delays; this is not millisecond real-time monitoring.
 
-Bid teams can shortlist open opportunities by buyer country, technology, capacity, and days remaining. Suppliers and market intelligence teams can track published winners for substation, transformer, switchgear, high-voltage cable, and grid connection contracts.
+Use it to track solar PV, BESS, transformers, switchgear, substations, high-voltage cables, and grid projects by buyer country, technical category, and deadline.
 
 ## Quick start
 
@@ -67,9 +67,9 @@ Run `<owner>/energy-electrical-tender-intelligence` in Apify Console with this i
 
 ## Incremental delivery and billing
 
-When `dedupStoreName` is set, the Actor keeps up to 50,000 notice-state fingerprints in that named Key-Value Store. Blank leaves custom fingerprinting off so routine and Canary runs can produce sample rows. Use one shared scheduled task and route its Dataset downstream when multiple teams need the same alerts. Separately published tenders, amendments, and awards can have different IDs and are treated as distinct notices. [Apify Key-Value Store documentation](https://docs.apify.com/platform/storage/key-value-store)
+When `dedupStoreName` is set and both deduplication switches are true, the Actor keeps up to 50,000 notice-state fingerprints in that named Key-Value Store. Within-run duplicate notice IDs are always removed. Only a matched notice that passes cross-run deduplication is written and charged as a `matched-notice` event. A previously recorded notice is neither emitted nor charged again. If named-store access or history operations fail, the Actor degrades to emitting matching rows; those rows can be charged again and `cross_run_dedup_applied` is `false`. Blank `dedupStoreName` disables persistent history.
 
-The Actor skips retained IDs before writing a dataset row or charging a `matched-notice` event. With per-event pricing enabled, the Actor attempts one `matched-notice` charge per newly stored result. Disabling cross-run history allows the same notice to be delivered and charged again on a later run. Each run still emits each ID at most once.
+The Actor skips retained IDs before writing a dataset row or charging a `matched-notice` event. With per-event pricing enabled, the Actor attempts one `matched-notice` charge per newly stored result. For daily incremental monitoring with a populated named store, a typical run often adds only 2–10 matching notices. At the configured event rate, the Apify free account’s $5 monthly usage credit is generally enough for routine daily checks across the month; actual spend depends on new matched notices and the Store’s current event price. Disabling cross-run history allows the same notice to be delivered and charged again on a later run. Each run still emits each ID at most once.
 
 Dataset writes, history writes, and charges are separate Apify operations. The Actor stores the fingerprint and a pending/charged billing state in history to reduce duplicate charges on restart, but Apify does not provide an atomic transaction across dataset, history, and billing. A crash between these operations can still cause redelivery or leave a charge outcome uncertain. History is persisted before dataset delivery and rolled back on a reported push failure; a process crash can still occur in that interval. Deduplicate downstream on `notice_id` and retain the run ID for replay.
 
@@ -171,7 +171,12 @@ Redacted illustrative tender record. It includes the deadline countdown and proc
   "days_remaining": 36,
   "sub_category": "Substation & Transformer",
   "days_until_deadline": 36,
-  "procurement_category": "grid_equipment"
+  "urgency_level": "open",
+  "procurement_category": "grid_equipment",
+  "estimated_value_amount": 2750000.0,
+  "estimated_value_currency": "EUR",
+  "estimated_value_raw": "2750000",
+  "cross_run_dedup_applied": true
 }
 ```
 

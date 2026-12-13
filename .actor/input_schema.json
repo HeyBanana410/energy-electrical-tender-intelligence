@@ -1,6 +1,6 @@
 {
   "title": "Energy & Electrical Tender Intelligence",
-  "description": "Find matched energy and electrical procurement notices and award results.",
+  "description": "Energy and electrical engineering procurement intelligence for EPC contractors, power equipment suppliers, and bid teams. Searches EU TED and UK Find a Tender (FTS); official publication timing can cause normal update delays.",
   "type": "object",
   "schemaVersion": 1,
   "properties": {
@@ -99,19 +99,19 @@
     },
     "deduplicate": {
       "title": "Skip previously delivered notices",
-      "description": "Legacy cross-run deduplication switch. Setting either deduplication switch to false disables cross-run history.",
+      "description": "Legacy cross-run history switch. Set either this or deduplicate_across_runs to false to disable persistent history.",
       "type": "boolean",
       "default": true
     },
     "deduplicate_across_runs": {
       "title": "Deduplicate across runs",
-      "description": "Use persistent cross-run history only when dedupStoreName is non-empty. Within-run notice_id deduplication is always enabled.",
+      "description": "Persistent cross-run notice history is used only with a non-empty dedupStoreName and when both deduplicate and this switch are true. Within-run notice_id deduplication always applies.",
       "type": "boolean",
       "default": true
     },
     "dedupStoreName": {
       "title": "Deduplication store name",
-      "description": "Optional named Apify Key-Value Store. Cross-run persistent history deduplication is enabled only when this value is non-empty and deduplicate_across_runs is true.",
+      "description": "Optional named Apify Key-Value Store for persistent cross-run history. If storage access is limited or history operations fail, matching records are emitted without persistent deduplication and cross_run_dedup_applied is false.",
       "type": "string",
       "editor": "textfield",
       "default": ""
