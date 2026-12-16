@@ -14,6 +14,8 @@ Find and monitor public tenders and award notices for energy and electrical work
 
 ## Example output
 
+[![Energy Electrical Tender Intelligence dataset table from a successful Apify run](https://api.apify.com/v2/key-value-stores/rcckjwFRsuqfHjYmn/records/tender-output.png?signature=185mKBayjqu0BirV1TYLB)](assets/output-example.png)
+
 This row comes from a successful local Actor run against the public feeds on December 16, 2026 UTC. The title, buyer, notice ID and notice URL were replaced for the example. The deadline, amount and classification fields are from the actual result.
 
 ```json
@@ -51,6 +53,8 @@ This row comes from a successful local Actor run against the public feeds on Dec
 - **Value.** `estimated_value_amount` is the parsed numeric amount. `estimated_value_currency` contains the source currency code when usable. `estimated_value_raw` is an available source amount string, here `"1150000.00"`. It can be null even when the numeric amount is valid. `estimated_value` and `currency` are compatibility aliases. Award amounts may use reported result or contract values when the estimate is missing.
 
 ## How to run
+
+[![Energy Electrical Tender Intelligence default Input in Apify Console](https://api.apify.com/v2/key-value-stores/rcckjwFRsuqfHjYmn/records/tender-input.png?signature=3rgM2L7LHXwN0G8K4Ocw)](assets/input-example.png)
 
 Open the Actor in Apify Store and start with an empty JSON input.
 
