@@ -14,7 +14,9 @@ Find and monitor public tenders and award notices for energy and electrical work
 
 ## Example output
 
-[![Energy Electrical Tender Intelligence dataset table from a successful Apify run](https://api.apify.com/v2/key-value-stores/rcckjwFRsuqfHjYmn/records/tender-output.png?signature=185mKBayjqu0BirV1TYLB)](assets/output-example.png)
+![Energy Electrical Tender Intelligence dataset table from a successful Apify run](https://api.apify.com/v2/key-value-stores/rcckjwFRsuqfHjYmn/records/tender-output.png?signature=185mKBayjqu0BirV1TYLB)
+
+[Repository PNG](assets/output-example.png)
 
 This row comes from a successful local Actor run against the public feeds on December 16, 2026 UTC. The title, buyer, notice ID and notice URL were replaced for the example. The deadline, amount and classification fields are from the actual result.
 
@@ -54,7 +56,9 @@ This row comes from a successful local Actor run against the public feeds on Dec
 
 ## How to run
 
-[![Energy Electrical Tender Intelligence default Input in Apify Console](https://api.apify.com/v2/key-value-stores/rcckjwFRsuqfHjYmn/records/tender-input.png?signature=3rgM2L7LHXwN0G8K4Ocw)](assets/input-example.png)
+![Energy Electrical Tender Intelligence default Input in Apify Console](https://api.apify.com/v2/key-value-stores/rcckjwFRsuqfHjYmn/records/tender-input.png?signature=3rgM2L7LHXwN0G8K4Ocw)
+
+[Repository PNG](assets/input-example.png)
 
 Open the Actor in Apify Store and start with an empty JSON input.
 
