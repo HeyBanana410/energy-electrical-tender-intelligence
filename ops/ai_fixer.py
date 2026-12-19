@@ -70,7 +70,7 @@ def validated_changes(proposal: object) -> dict[str, str]:
 
 
 def generate(state: dict, log: str) -> dict:
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     if not re.fullmatch(r"gemini-[A-Za-z0-9.-]+", model):
         raise ValueError("Invalid Gemini model name")
     context = {
@@ -91,7 +91,7 @@ def generate(state: dict, log: str) -> dict:
                 "insufficient evidence. Do not add network destinations or dependencies."}]},
             "contents": [{"parts": [{"text": json.dumps(context)}]}],
             "generationConfig": {
-                "temperature": 0.1,
+                "maxOutputTokens": 65536,
                 "responseMimeType": "application/json",
                 "responseSchema": {"type": "OBJECT", "required": ["edits"], "properties": {
                     "edits": {"type": "ARRAY", "items": {"type": "OBJECT",
